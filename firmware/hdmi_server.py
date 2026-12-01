@@ -1,6 +1,6 @@
-"""AURA-X5 V2/V3 HDMI Edition: 60 FPS Web UI Server + WebSocket + BPU + Safety Gate.
-Serves aura_x5/ui_web/index.html on http://127.0.0.1:8080 and WebSocket on ws://0.0.0.0:8765.
-Supports both 7.0" (800x480) capacitive touch and desktop monitors.
+"""AURA-X5 V3 HDMI Edition: 60 FPS Web UI Server + WebSocket + Real NV12 BPU + Bidirectional PC Control.
+Serves aura_x5/ui_web/index.html on http://0.0.0.0:8080 and WebSocket on ws://0.0.0.0:8765.
+Supports 7.0" (800x480) capacitive touch and bidirectional PC-screen proactive workflows.
 """
 import asyncio
 import base64
@@ -23,28 +23,45 @@ from bpu_vision import BPUUnavailableError, RDKX5BPUService
 from sensor_hub import probe_connected_hardware
 
 UI_DIR = ROOT / "ui_web"
-DEFAULT_BPU_MODEL = "/app/pydev_demo/02_detection_sample/02_ultralytics_yolo11/yolo11n_detect_bayese_640x640_nv12.bin"
+CANDIDATE_BPU_MODELS = (
+    "/app/pydev_demo/02_detection_sample/02_ultralytics_yolo11/yolo11n_detect_bayese_640x640_nv12.bin",
+    "/app/model/basic/yolov12n_detect_bayese_640x640_nv12_modified.bin",
+    "/app/model/basic/mobilenetv2_224x224_nv12.bin",
+)
 CLIENTS = set()
 core = SafetyGatedAgentCore()
 
-try:
-    bpu = RDKX5BPUService(DEFAULT_BPU_MODEL)
-except BPUUnavailableError:
-    bpu = None
+bpu = None
+active_model_path = None
+for candidate in CANDIDATE_BPU_MODELS:
+    if Path(candidate).exists():
+        try:
+            bpu = RDKX5BPUService(candidate)
+            active_model_path = Path(candidate).name
+            break
+        except BPUUnavailableError:
+            continue
 
 state_dict = {
     "type": "ui_state",
     "connected_pc": False,
     "proposal_title": "AURA-X5 V3 就绪",
-    "proposal_summary": "等待 PC 端主动上下文连接。支持 7.0\" 电容触控 / EC11 旋钮 / Kill-Switch / 键盘 Enter & Esc 审批。",
+    "proposal_summary": "等待 PC 主动桌面智能体连接。支持实时桌面缩略图感知、一键安全执行、BPU 加速与隐私防火墙。",
+    "action_type": "standby",
+    "window_title": "Desktop",
+    "diff_pct": 0.0,
     "evidence_frame_id": "idle",
     "status_banner": "STANDBY",
     "kill_latched": False,
+    "privacy_shield": False,
+    "bpu_model": active_model_path or "NONE",
     "bpu_ms": None,
     "bpu_fps": None,
     "soc_temp_c": None,
     "privacy_mic_on": None,
     "user_present": None,
+    "preview_b64": None,
+    "history": [],
     "telemetry": probe_connected_hardware().to_dict(),
 }
 
@@ -64,6 +81,13 @@ def read_soc_temp_c():
     return round(max(temps), 1) if temps else None
 
 
+def append_history(title: str, status: str) -> None:
+    stamp = time.strftime("%H:%M:%S")
+    hist = list(state_dict.get("history", []))
+    hist.insert(0, f"[{stamp}] {status}: {title[:36]}")
+    state_dict["history"] = hist[:4]
+
+
 def start_http_server(port: int = 8080):
     handler = partial(SimpleHTTPRequestHandler, directory=str(UI_DIR))
     srv = ThreadingHTTPServer(("0.0.0.0", port), handler)
@@ -72,41 +96,66 @@ def start_http_server(port: int = 8080):
     return srv
 
 
+async def broadcast_json(obj: dict):
+    if not CLIENTS:
+        return
+    payload = json.dumps(obj, ensure_ascii=False)
+    await asyncio.gather(*(c.send(payload) for c in list(CLIENTS)), return_exceptions=True)
+
+
 async def broadcast_state():
     state_dict["soc_temp_c"] = read_soc_temp_c()
     state_dict["kill_latched"] = core.kill_latched
-    if not CLIENTS:
-        return
-    payload = json.dumps(state_dict, ensure_ascii=False)
-    await asyncio.gather(*(c.send(payload) for c in list(CLIENTS)), return_exceptions=True)
+    await broadcast_json(state_dict)
 
 
-async def broadcast_decision(decision: str):
-    payload = json.dumps({"type": "decision", "decision": decision})
-    await asyncio.gather(*(c.send(payload) for c in list(CLIENTS)), return_exceptions=True)
+async def broadcast_decision(decision: str, proposal_id: str = None, action_type: str = None):
+    await broadcast_json({
+        "type": "decision",
+        "decision": decision,
+        "proposal_id": proposal_id,
+        "action_type": action_type,
+    })
 
 
 async def ws_handler(websocket):
     CLIENTS.add(websocket)
+    state_dict["soc_temp_c"] = read_soc_temp_c()
     await websocket.send(json.dumps(state_dict, ensure_ascii=False))
     try:
         async for raw in websocket:
             data = json.loads(raw)
             mtype = data.get("type")
-            if mtype == "proactive_proposal":
+
+            if mtype == "host_heartbeat":
+                state_dict["connected_pc"] = True
+                state_dict["window_title"] = data.get("window_title", state_dict["window_title"])
+                state_dict["privacy_shield"] = bool(data.get("privacy_shield", False))
+                if data.get("preview_b64") and not state_dict["privacy_shield"]:
+                    state_dict["preview_b64"] = data["preview_b64"]
+                if state_dict["privacy_shield"]:
+                    state_dict["preview_b64"] = None
+                    state_dict["status_banner"] = "PRIVACY SHIELD"
+                await broadcast_state()
+
+            elif mtype == "proactive_proposal":
                 if bpu is not None and data.get("thumb_b64"):
                     raw_img = base64.b64decode(data["thumb_b64"])
-                    h, w = int(bpu.input_shape[2]), int(bpu.input_shape[3])
-                    img = Image.open(io.BytesIO(raw_img)).convert("RGB").resize((w, h))
-                    arr = np.ascontiguousarray(np.asarray(img, dtype=np.uint8).transpose(2, 0, 1)[None, ...])
-                    res = bpu.infer_chw_uint8(arr)
+                    img = Image.open(io.BytesIO(raw_img)).convert("RGB")
+                    res = bpu.infer_rgb_array(np.asarray(img))
                     state_dict["bpu_ms"] = res.latency_ms
                     state_dict["bpu_fps"] = round(1000.0 / max(res.latency_ms, 0.1), 1)
 
                 state_dict["connected_pc"] = True
+                state_dict["privacy_shield"] = False
                 state_dict["proposal_title"] = data.get("title", "Proactive Suggestion")
                 state_dict["proposal_summary"] = data.get("summary", "")
+                state_dict["action_type"] = data.get("action_type", "notify_only")
+                state_dict["window_title"] = data.get("window_title", "Desktop")
+                state_dict["diff_pct"] = round(float(data.get("diff_ratio", 0.0)) * 100.0, 1)
                 state_dict["evidence_frame_id"] = data.get("evidence_frame_id", "-")
+                if data.get("preview_b64") or data.get("thumb_b64"):
+                    state_dict["preview_b64"] = data.get("preview_b64") or data.get("thumb_b64")
                 state_dict["status_banner"] = "PENDING APPROVAL"
                 prop = ActionProposal(
                     proposal_id=state_dict["evidence_frame_id"],
@@ -117,19 +166,48 @@ async def ws_handler(websocket):
                 )
                 core.submit_proposal(prop)
                 await broadcast_state()
+
+            elif mtype == "post_action_result":
+                verified = bool(data.get("post_action_verified"))
+                tag = "VERIFIED" if verified else "EXECUTED"
+                state_dict["status_banner"] = f"{tag} · POST-CHECK"
+                append_history(state_dict["proposal_title"], tag)
+                await broadcast_state()
+
             elif mtype == "ui_decision":
                 dec = data.get("decision")
+                cur = core.current_proposal()
+                pid = cur.proposal_id if cur else state_dict["evidence_frame_id"]
+                atype = state_dict["action_type"]
                 if dec == "approve":
                     try:
                         core.approve_current("hdmi_local_confirm")
-                        state_dict["status_banner"] = "APPROVED"
-                    except (OSError, RuntimeError) as exc:
-                        state_dict["status_banner"] = f"APPROVED ({type(exc).__name__})"
+                        state_dict["status_banner"] = "APPROVED · EXECUTING"
+                    except OSError:
+                        # No USB OTG /dev/hidg0 attached; allow networked PC host executor
+                        state_dict["status_banner"] = "APPROVED · PC EXEC"
+                    except RuntimeError as exc:
+                        state_dict["status_banner"] = f"BLOCKED ({type(exc).__name__})"
                 else:
                     core.reject_current()
                     state_dict["status_banner"] = "REJECTED"
+                    append_history(state_dict["proposal_title"], "REJECTED")
                 await broadcast_state()
-                await broadcast_decision(dec)
+                await broadcast_decision(dec, pid, atype)
+
+            elif mtype == "ui_command":
+                cmd = data.get("command", "")
+                if cmd == "bpu_scan" and bpu is not None and state_dict.get("preview_b64"):
+                    raw_img = base64.b64decode(state_dict["preview_b64"])
+                    img = Image.open(io.BytesIO(raw_img)).convert("RGB")
+                    res = bpu.infer_rgb_array(np.asarray(img))
+                    state_dict["bpu_ms"] = res.latency_ms
+                    state_dict["bpu_fps"] = round(1000.0 / max(res.latency_ms, 0.1), 1)
+                    state_dict["status_banner"] = f"BPU SCAN {res.latency_ms}ms"
+                    await broadcast_state()
+                else:
+                    await broadcast_json({"type": "host_command", "command": cmd})
+
             elif mtype == "reset_kill_latch":
                 core.reset_kill_latch()
                 state_dict["status_banner"] = "STANDBY"
@@ -138,11 +216,17 @@ async def ws_handler(websocket):
         CLIENTS.discard(websocket)
 
 
+async def telemetry_loop():
+    while True:
+        await asyncio.sleep(3.0)
+        await broadcast_state()
+
+
 async def main():
     start_http_server(8080)
-    print("AURA-X5 V3 HDMI UI: http://127.0.0.1:8080 | WS: ws://0.0.0.0:8765")
+    print(f"AURA-X5 V3 HDMI UI: http://0.0.0.0:8080 | WS: ws://0.0.0.0:8765 | BPU={active_model_path}")
     async with websockets.serve(ws_handler, "0.0.0.0", 8765):
-        await asyncio.Future()
+        await telemetry_loop()
 
 
 if __name__ == "__main__":

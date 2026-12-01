@@ -1,5 +1,5 @@
-"""AURA-X5 PC Host Live Agent: Streams Windows screen diffs + 224x224/640x640 thumb to RDK X5 BPU,
-enforces privacy blocklist & 60s dedup cooldown, and verifies post-action desktop state changes.
+"""AURA-X5 PC Host Live Agent: Streams Windows screen preview + proactive proposals to RDK X5 BPU,
+enforces privacy blocklist & 60s dedup cooldown, executes approved whitelisted actions, and verifies result.
 """
 import asyncio
 import base64
@@ -9,16 +9,17 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 import numpy as np
 from PIL import ImageGrab
 import websockets
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from host.pc_daemon import ScreenChangeDetector
-from host.proactive_engine import ProactiveAgentEngine
+from host.pc_daemon import FrameEvent, ScreenChangeDetector
+from host.proactive_engine import ProactiveAgentEngine, execute_whitelisted_pc_action
 
-RDK_WS_URL = os.environ.get("AURA_RDK_WS", "ws://192.168.128.10:8765")
+RDK_WS_URL = os.environ.get("AURA_RDK_WS", "ws://192.168.187.219:8765")
 
 
 def get_active_window_title() -> str:
@@ -33,58 +34,151 @@ def get_active_window_title() -> str:
         return "Desktop"
 
 
+def encode_jpeg_b64(img, size=(320, 180), quality=70) -> str:
+    buf = io.BytesIO()
+    img.resize(size).save(buf, format="JPEG", quality=quality)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def capture_desktop_resized(size=(640, 360)):
+    """Capture active desktop; returns None when Windows desktop is locked/UAC-protected."""
+    try:
+        return ImageGrab.grab().resize(size)
+    except OSError:
+        return None
+
+
+async def send_forced_snapshot(ws, detector: ScreenChangeDetector, engine: ProactiveAgentEngine, win: str):
+    shot = capture_desktop_resized((640, 360))
+    if shot is None:
+        return None
+    arr = np.asarray(shot)
+    ev = detector.process_frame(arr)
+    if ev is None:
+        import hashlib
+        ev = FrameEvent(
+            frame_id=f"manual-{int(time.time())}",
+            timestamp=time.time(),
+            diff_ratio=0.05,
+            sha256=hashlib.sha256(arr.tobytes()).hexdigest(),
+            width=640,
+            height=360,
+        )
+    prop = engine.evaluate_context(ev, win, now_ts=time.time() + engine.dedup_cooldown_sec + 1.0)
+    if prop is None:
+        return None
+    await ws.send(json.dumps({
+        "type": "proactive_proposal",
+        "evidence_frame_id": prop.evidence_frame_id,
+        "action_type": prop.action_type,
+        "window_title": win,
+        "diff_ratio": ev.diff_ratio,
+        "title": prop.title,
+        "summary": prop.summary,
+        "thumb_b64": encode_jpeg_b64(shot, (640, 360), 75),
+        "preview_b64": encode_jpeg_b64(shot, (320, 180), 68),
+    }, ensure_ascii=False))
+    return ev
+
+
 async def main():
     detector = ScreenChangeDetector(diff_threshold=0.02)
     engine = ProactiveAgentEngine()
     last_sent_event = None
+    manual_privacy = False
     print(f"Connecting to AURA-X5 RDK X5 at {RDK_WS_URL}...")
-    async with websockets.connect(RDK_WS_URL) as ws:
+
+    async with websockets.connect(RDK_WS_URL, max_size=4 * 1024 * 1024) as ws:
         print("Connected to RDK X5! Observing Windows desktop changes...")
 
         async def recv_events():
+            nonlocal manual_privacy, last_sent_event
             async for msg in ws:
                 data = json.loads(msg)
-                if data.get("type") == "decision":
-                    res = engine.handle_physical_decision(data["decision"])
+                mtype = data.get("type")
+                if mtype == "decision":
+                    res = engine.handle_physical_decision(data["decision"], data.get("proposal_id"))
                     print(f"[RDK X5 HARDWARE DECISION] {res}")
-                    if data["decision"] == "approve" and last_sent_event is not None:
-                        await asyncio.sleep(0.4)
-                        post_shot = ImageGrab.grab().resize((640, 360))
-                        after_ev = detector.process_frame(np.asarray(post_shot))
-                        ver = engine.verify_post_action(
-                            res.get("proposal_id") or last_sent_event.frame_id,
-                            last_sent_event.sha256,
-                            after_ev,
-                        )
-                        print(f"[POST-ACTION VERIFICATION] {ver}")
-                else:
-                    print(f"[RDK X5 BPU ACK] {data}")
+                    if data["decision"] == "approve":
+                        act_type = data.get("action_type") or res.get("action_type") or "notify_only"
+                        exec_status = execute_whitelisted_pc_action(act_type)
+                        print(f"[PC ACTION] {act_type} -> {exec_status}")
+                        if last_sent_event is not None:
+                            await asyncio.sleep(0.45)
+                            post_shot = capture_desktop_resized((640, 360))
+                            after_ev = detector.process_frame(np.asarray(post_shot)) if post_shot is not None else None
+                            ver = engine.verify_post_action(
+                                res.get("proposal_id") or last_sent_event.frame_id,
+                                last_sent_event.sha256,
+                                after_ev,
+                            )
+                            await ws.send(json.dumps({"type": "post_action_result", **ver}, ensure_ascii=False))
+                            print(f"[POST-ACTION VERIFICATION] {ver}")
+                elif mtype == "host_command":
+                    cmd = data.get("command")
+                    win = get_active_window_title()
+                    print(f"[RDK TOUCH COMMAND] {cmd} (win={win})")
+                    if cmd == "toggle_privacy":
+                        manual_privacy = not manual_privacy
+                    elif cmd == "capture_now" and not manual_privacy:
+                        ev = await send_forced_snapshot(ws, detector, engine, win)
+                        if ev is not None:
+                            last_sent_event = ev
+                    elif cmd == "trigger_save":
+                        print("[PC ACTION]", execute_whitelisted_pc_action("hid_ctrl_s"))
+                    elif cmd == "trigger_lock":
+                        print("[PC ACTION]", execute_whitelisted_pc_action("focus_break"))
 
         recv_task = asyncio.create_task(recv_events())
+        last_hb = 0.0
         try:
             while True:
-                shot = ImageGrab.grab().resize((640, 360))
+                win = get_active_window_title()
+                shot = capture_desktop_resized((640, 360))
+                shield = manual_privacy or engine.is_sensitive_window(win) or (shot is None)
+                now = time.time()
+
+                if shield:
+                    if now - last_hb > 2.0:
+                        last_hb = now
+                        await ws.send(json.dumps({
+                            "type": "host_heartbeat",
+                            "window_title": "PRIVACY_REDACTED",
+                            "privacy_shield": True,
+                        }))
+                    await asyncio.sleep(1.5)
+                    continue
+
                 ev = detector.process_frame(np.asarray(shot))
                 if ev is not None:
-                    win = get_active_window_title()
                     prop = engine.evaluate_context(ev, win)
-                    if prop is None:
+                    if prop is not None:
+                        last_sent_event = ev
+                        last_hb = now
+                        await ws.send(json.dumps({
+                            "type": "proactive_proposal",
+                            "evidence_frame_id": prop.evidence_frame_id,
+                            "action_type": prop.action_type,
+                            "window_title": win,
+                            "diff_ratio": ev.diff_ratio,
+                            "title": prop.title,
+                            "summary": prop.summary,
+                            "thumb_b64": encode_jpeg_b64(shot, (640, 360), 75),
+                            "preview_b64": encode_jpeg_b64(shot, (320, 180), 68),
+                        }, ensure_ascii=False))
+                        print(f"[PC -> RDK BPU] Sent {prop.proposal_id} ({win[:28]})")
                         await asyncio.sleep(1.5)
                         continue
-                    last_sent_event = ev
-                    buf = io.BytesIO()
-                    shot.save(buf, format="JPEG", quality=75)
-                    payload = json.dumps({
-                        "type": "proactive_proposal",
-                        "evidence_frame_id": prop.evidence_frame_id,
-                        "diff_ratio": ev.diff_ratio,
-                        "title": prop.title,
-                        "summary": prop.summary,
-                        "thumb_b64": base64.b64encode(buf.getvalue()).decode("ascii"),
-                    }, ensure_ascii=False)
-                    await ws.send(payload)
-                    print(f"[PC -> RDK BPU] Sent {prop.proposal_id} ({win[:28]})")
-                await asyncio.sleep(1.5)
+
+                if now - last_hb >= 2.2:
+                    last_hb = now
+                    await ws.send(json.dumps({
+                        "type": "host_heartbeat",
+                        "window_title": win[:48],
+                        "privacy_shield": False,
+                        "preview_b64": encode_jpeg_b64(shot, (320, 180), 65),
+                    }, ensure_ascii=False))
+                await asyncio.sleep(1.2)
         finally:
             recv_task.cancel()
 

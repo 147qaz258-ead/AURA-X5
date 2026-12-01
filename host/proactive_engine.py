@@ -2,10 +2,12 @@
 Features:
   - Sensitive window privacy guard (never captures/proposes on password, banking, or admin shells)
   - 60-second same-event deduplication cooldown (prevents notification spam)
-  - Optional ModelScope/OpenAI LLM enrichment or deterministic context rules
+  - Rich context rules (IDE/CAD save, build/error triage, docs/browser briefing, focus break)
+  - Optional ModelScope/OpenAI LLM enrichment + whitelisted safe PC action execution
   - Post-action screen verification loop + JSONL audit trail
 """
 from dataclasses import dataclass, asdict
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -32,12 +34,46 @@ SENSITIVE_WINDOW_KEYWORDS: Tuple[str, ...] = (
 )
 
 
+def send_windows_hotkey(ctrl: bool = False, key_vk: int = 0) -> bool:
+    """Send a strictly whitelisted keystroke on Windows after RDK X5 hardware approval."""
+    if os.name != "nt" or not key_vk:
+        return False
+    user32 = ctypes.windll.user32
+    KEYEVENTF_KEYUP = 0x0002
+    VK_CONTROL = 0x11
+    if ctrl:
+        user32.keybd_event(VK_CONTROL, 0, 0, 0)
+    user32.keybd_event(key_vk, 0, 0, 0)
+    time.sleep(0.03)
+    user32.keybd_event(key_vk, 0, KEYEVENTF_KEYUP, 0)
+    if ctrl:
+        user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
+    return True
+
+
+def execute_whitelisted_pc_action(action_type: str) -> str:
+    """Execute only strictly whitelisted local desktop actions upon physical approval."""
+    if action_type == "hid_ctrl_s":
+        ok = send_windows_hotkey(ctrl=True, key_vk=0x53)  # Ctrl+S
+        return "executed_ctrl_s" if ok else "noop_non_windows"
+    if action_type == "focus_break":
+        if os.name == "nt":
+            ctypes.windll.user32.LockWorkStation()
+            return "executed_lock_screen"
+        return "noop_non_windows"
+    if action_type == "inspect_error":
+        return "captured_error_context"
+    if action_type == "summarize_page":
+        return "captured_reading_brief"
+    return "acknowledged"
+
+
 @dataclass
 class ProactiveProposal:
     proposal_id: str
     title: str
     summary: str
-    action_type: str  # "notify_only" | "hid_ctrl_s" | "focus_break"
+    action_type: str  # "notify_only" | "hid_ctrl_s" | "focus_break" | "inspect_error" | "summarize_page"
     evidence_frame_id: str
     window_title: str
     created_at: float
@@ -110,20 +146,24 @@ class ProactiveAgentEngine:
         elif (now - self.last_break_prompt) > 2700:
             self.last_break_prompt = now
             action_type = "focus_break"
-            title = "Focus Break Reminder"
-            summary = "Active for 45+ min. Tap APPROVE to lock screen or REJECT to continue."
-        elif any(k in win_low for k in ("code", "kicad", "easyeda", "antigravity", "pycharm", "vscode")):
+            title = "专注休息提醒"
+            summary = "连续工作已超 45 分钟，点击批准可立即锁屏休息，或拒绝继续工作。"
+        elif any(k in win_low for k in ("error", "traceback", "failed", "报错", "异常", "powershell", "terminal", "cmd")):
+            action_type = "inspect_error"
+            title = f"终端 / 运行告警"
+            summary = f"检测到终端/异常上下文 [{window_title[:26]}]（变化 {event.diff_ratio*100:.1f}%），点击批准锁定日志快照。"
+        elif any(k in win_low for k in ("code", "kicad", "easyeda", "antigravity", "pycharm", "vscode", "bambu")):
             action_type = "hid_ctrl_s"
-            title = f"IDE Active: {window_title[:20]}"
-            summary = f"Detected {event.diff_ratio*100:.1f}% edit on {window_title[:28]}. Approve to save (Ctrl+S)."
-        elif any(k in win_low for k in ("error", "traceback", "failed", "报错", "异常")):
-            action_type = "notify_only"
-            title = "Build / Runtime Alert"
-            summary = f"Detected error context on {window_title[:32]} ({event.sha256[:8]}). Inspect log?"
+            title = f"研发工作区: {window_title[:20]}"
+            summary = f"检测到 {event.diff_ratio*100:.1f}% 内容变更，批准后安全执行保存 (Ctrl+S) 并核验。"
+        elif any(k in win_low for k in ("chrome", "edge", "firefox", "pdf", "notion", "obsidian", "文档")):
+            action_type = "summarize_page"
+            title = f"阅读感知: {window_title[:20]}"
+            summary = f"检测到页面切换（变化 {event.diff_ratio*100:.1f}%），可点击批准归档摘要或触发 BPU 视觉扫描。"
         else:
             action_type = "notify_only"
-            title = f"Context: {window_title[:22]}"
-            summary = f"Screen diff {event.diff_ratio*100:.1f}% recorded ({event.sha256[:8]}). Ready for command."
+            title = f"桌面上下文: {window_title[:20]}"
+            summary = f"屏幕变化 {event.diff_ratio*100:.1f}% 已捕获（帧指纹 {event.sha256[:8]}），等待桌面端指令。"
 
         dedup_key = f"{action_type}:{window_title[:40].lower()}"
         prev_ts = self._last_event_ts.get(dedup_key)
