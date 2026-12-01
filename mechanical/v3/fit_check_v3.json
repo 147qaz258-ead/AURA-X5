@@ -1,0 +1,38 @@
+{
+  "v3_console_body": {
+    "watertight": true,
+    "volume_cm3": 189.58,
+    "bounds_mm": [
+      186.0,
+      124.0,
+      102.0
+    ]
+  },
+  "v3_front_bezel": {
+    "watertight": true,
+    "volume_cm3": 45.76,
+    "bounds_mm": [
+      186.0,
+      144.0,
+      4.2
+    ]
+  },
+  "v3_rear_service_cover": {
+    "watertight": true,
+    "volume_cm3": 30.2,
+    "bounds_mm": [
+      164.0,
+      82.0,
+      3.0
+    ]
+  },
+  "v3_encoder_knob": {
+    "watertight": true,
+    "volume_cm3": 8.82,
+    "bounds_mm": [
+      28.0,
+      27.99,
+      15.0
+    ]
+  }
+}

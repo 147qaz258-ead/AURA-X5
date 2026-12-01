@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AURA-X5 · 具身主动式桌面智能体</title>
+  <title>AURA-X5 · 7.0" 具身主动式桌面智能体</title>
   <style>
     :root {
       --bg: #070b14;
-      --panel: rgba(18, 25, 42, 0.78);
-      --border: rgba(96, 165, 250, 0.22);
+      --panel: rgba(18, 25, 42, 0.82);
+      --border: rgba(96, 165, 250, 0.24);
       --accent: #38bdf8;
       --green: #22c55e;
       --red: #ef4444;
@@ -16,17 +16,17 @@
       --text: #f1f5f9;
       --muted: #94a3b8;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
     body {
-      background: radial-gradient(circle at 20% 20%, #0f172a 0%, var(--bg) 65%);
+      background: radial-gradient(circle at 20% 20%, #0f172a 0%, var(--bg) 70%);
       color: var(--text);
       font-family: "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
       height: 100vh;
       overflow: hidden;
       display: grid;
-      grid-template-rows: 64px 1fr 76px;
-      padding: 18px 24px;
-      gap: 16px;
+      grid-template-rows: 52px 1fr 64px;
+      padding: 10px 14px;
+      gap: 10px;
     }
     header {
       display: flex;
@@ -34,91 +34,102 @@
       justify-content: space-between;
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 0 22px;
+      border-radius: 14px;
+      padding: 0 14px;
       backdrop-filter: blur(12px);
     }
-    .brand { display: flex; align-items: center; gap: 12px; font-size: 20px; font-weight: 700; letter-spacing: 0.5px; }
-    .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px var(--accent); transition: 0.25s; }
-    .pills { display: flex; gap: 10px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 700; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+    .pills { display: flex; gap: 6px; flex-wrap: nowrap; }
     .pill {
-      padding: 6px 14px;
+      padding: 4px 10px;
       border-radius: 999px;
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 600;
       background: rgba(51, 65, 85, 0.55);
       border: 1px solid rgba(148, 163, 184, 0.25);
+      white-space: nowrap;
     }
-    .pill.ok { background: rgba(22, 163, 74, 0.25); border-color: rgba(34, 197, 94, 0.5); color: #86efac; }
-    .pill.warn { background: rgba(239, 68, 68, 0.22); border-color: rgba(239, 68, 68, 0.5); color: #fca5a5; }
+    .pill.ok { background: rgba(22, 163, 74, 0.25); border-color: rgba(34, 197, 94, 0.55); color: #86efac; }
+    .pill.warn { background: rgba(239, 68, 68, 0.25); border-color: rgba(239, 68, 68, 0.55); color: #fca5a5; }
     main {
       display: grid;
-      grid-template-columns: 340px 1fr;
-      gap: 18px;
+      grid-template-columns: 230px 1fr;
+      gap: 12px;
       min-height: 0;
     }
     .avatar-card, .agent-card {
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 20px;
-      padding: 24px;
+      border-radius: 16px;
+      padding: 14px 16px;
       backdrop-filter: blur(14px);
       display: flex;
       flex-direction: column;
     }
-    .avatar-card { align-items: center; justify-content: center; gap: 16px; }
-    canvas#auraCanvas { width: 260px; height: 260px; }
-    .persona-state { font-size: 16px; font-weight: 600; color: var(--accent); letter-spacing: 1px; }
+    .avatar-card { align-items: center; justify-content: center; gap: 10px; }
+    canvas#auraCanvas { width: 190px; height: 190px; }
+    .persona-state { font-size: 13px; font-weight: 700; color: var(--accent); letter-spacing: 0.6px; text-align: center; }
     .agent-card { justify-content: space-between; transition: border-color 0.25s, box-shadow 0.25s; }
-    .agent-card.approved { border-color: var(--green); box-shadow: 0 0 28px rgba(34, 197, 94, 0.2); }
-    .agent-card.rejected { border-color: var(--red); box-shadow: 0 0 28px rgba(239, 68, 68, 0.2); }
-    .agent-card.pending  { border-color: var(--amber); box-shadow: 0 0 28px rgba(245, 158, 11, 0.16); }
-    .card-meta { display: flex; justify-content: space-between; color: var(--muted); font-size: 14px; }
-    .card-title { font-size: 28px; font-weight: 700; color: #e0f2fe; margin: 12px 0; }
-    .card-body { font-size: 18px; line-height: 1.6; color: #cbd5e1; flex: 1; }
-    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 18px; }
+    .agent-card.approved { border-color: var(--green); box-shadow: 0 0 24px rgba(34, 197, 94, 0.22); }
+    .agent-card.rejected { border-color: var(--red); box-shadow: 0 0 24px rgba(239, 68, 68, 0.25); }
+    .agent-card.pending  { border-color: var(--amber); box-shadow: 0 0 24px rgba(245, 158, 11, 0.18); }
+    .card-meta { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
+    .card-title { font-size: 22px; font-weight: 700; color: #e0f2fe; margin: 8px 0 6px; line-height: 1.25; }
+    .card-body { font-size: 15px; line-height: 1.48; color: #cbd5e1; flex: 1; overflow: hidden; }
+    .actions { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; margin-top: 10px; }
     button {
       border: none;
-      border-radius: 14px;
-      padding: 16px;
-      font-size: 18px;
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 15px;
       font-weight: 700;
       cursor: pointer;
       color: #fff;
-      transition: transform 0.12s, filter 0.15s;
+      transition: transform 0.1s;
     }
     button:active { transform: scale(0.97); }
     .btn-approve { background: linear-gradient(135deg, #16a34a, #15803d); }
     .btn-reject  { background: linear-gradient(135deg, #dc2626, #b91c1c); }
+    .btn-reset   { background: rgba(51, 65, 85, 0.9); border: 1px solid rgba(148, 163, 184, 0.35); font-size: 13px; display: none; }
+    .btn-reset.show { display: block; }
     footer {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
-      gap: 12px;
+      gap: 10px;
     }
     .tele {
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 12px 16px;
+      border-radius: 12px;
+      padding: 8px 12px;
       display: flex;
       flex-direction: column;
       justify-content: center;
-      gap: 4px;
+      gap: 2px;
     }
-    .tele-k { font-size: 12px; color: var(--muted); }
-    .tele-v { font-size: 15px; font-weight: 600; color: var(--text); }
+    .tele-k { font-size: 11px; color: var(--muted); }
+    .tele-v { font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    @media (min-width: 1100px) {
+      body { grid-template-rows: 64px 1fr 76px; padding: 18px 24px; gap: 16px; }
+      main { grid-template-columns: 340px 1fr; gap: 18px; }
+      canvas#auraCanvas { width: 260px; height: 260px; }
+      .card-title { font-size: 28px; }
+      .card-body { font-size: 18px; }
+    }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
       <div class="dot" id="statusDot"></div>
-      <span>AURA-X5 · 具身主动式 AI 协作者</span>
+      <span>AURA-X5 · 7.0" 具身主动式桌面智能体</span>
     </div>
     <div class="pills">
       <div class="pill" id="pillPC">PC: WAIT</div>
       <div class="pill ok" id="pillBPU">BPU: 10 TOPS</div>
-      <div class="pill" id="pillPriv">MIC: CUT</div>
+      <div class="pill" id="pillTemp">TEMP: --°C</div>
+      <div class="pill" id="pillPriv">MIC: CHECK</div>
     </div>
   </header>
 
@@ -136,21 +147,22 @@
         </div>
         <div class="card-title" id="propTitle">等待 PC 桌面上下文…</div>
         <div class="card-body" id="propSummary">
-          AURA-X5 已就绪。可通过 EC11 旋钮（按下批准）、实体 Kill-Switch（拒绝/急停）或键盘 Enter / Esc 交互。
+          AURA-X5 已就绪。支持 7.0" 电容触控直点、EC11 旋钮批准、实体 Kill-Switch 急停或键盘 Enter / Esc 交互。
         </div>
       </div>
       <div class="actions">
         <button class="btn-approve" onclick="sendDecision('approve')">批准执行 [Enter / EC11]</button>
         <button class="btn-reject" onclick="sendDecision('reject')">拒绝 / 急停 [Esc / Kill]</button>
+        <button class="btn-reset" id="btnResetLatch" onclick="resetLatch()">解除急停锁</button>
       </div>
     </section>
   </main>
 
   <footer>
-    <div class="tele"><div class="tele-k">毫米波存在雷达 (LD2410C)</div><div class="tele-v" id="telRadar">未接入</div></div>
-    <div class="tele"><div class="tele-k">BPU 端侧推理延迟</div><div class="tele-v" id="telBpu">-- ms</div></div>
+    <div class="tele"><div class="tele-k">存在感知 / 手势 (Gravity)</div><div class="tele-v" id="telRadar">未接入</div></div>
+    <div class="tele"><div class="tele-k">BPU 推理吞吐与延迟</div><div class="tele-v" id="telBpu">-- FPS | -- ms</div></div>
     <div class="tele"><div class="tele-k">USB-C 硬件键鼠 (HID)</div><div class="tele-v" id="telHid">STANDBY</div></div>
-    <div class="tele"><div class="tele-k">环境温湿度 (I2C)</div><div class="tele-v" id="telEnv">未接入</div></div>
+    <div class="tele"><div class="tele-k">功率与环境 (INA219/DHT)</div><div class="tele-v" id="telEnv">未接入</div></div>
   </footer>
 
   <script>
@@ -172,7 +184,6 @@
       const col = moodColor();
       const pulse = Math.sin(t) * 5;
 
-      // Outer breathing halo
       ctx.beginPath();
       ctx.arc(130, 130, 94 + pulse, 0, Math.PI * 2);
       ctx.strokeStyle = col;
@@ -182,13 +193,11 @@
       ctx.stroke();
       ctx.shadowBlur = 0;
 
-      // Inner dark ring
       ctx.beginPath();
       ctx.arc(130, 130, 76, 0, Math.PI * 2);
       ctx.fillStyle = '#0f172a';
       ctx.fill();
 
-      // Natural blinking eyes
       const blink = (Math.sin(t * 0.45) > 0.96) ? 0.15 : 1.0;
       const eyeH = 34 * blink;
       const eyeY = 130 - eyeH / 2;
@@ -217,17 +226,60 @@
           document.getElementById('propSummary').textContent = d.proposal_summary || '';
           document.getElementById('frameMeta').textContent = `Frame: ${d.evidence_frame_id || '-'}`;
           document.getElementById('statusBanner').textContent = d.status_banner || 'READY';
-          if (d.bpu_ms) document.getElementById('telBpu').textContent = `${d.bpu_ms} ms`;
+
+          const fpsTxt = (d.bpu_fps !== null && d.bpu_fps !== undefined) ? `${d.bpu_fps} FPS` : '-- FPS';
+          const msTxt = (d.bpu_ms !== null && d.bpu_ms !== undefined) ? `${d.bpu_ms} ms` : '-- ms';
+          document.getElementById('telBpu').textContent = `${fpsTxt} | ${msTxt}`;
+
+          if (d.soc_temp_c !== null && d.soc_temp_c !== undefined) {
+            const pT = document.getElementById('pillTemp');
+            pT.textContent = `TEMP: ${d.soc_temp_c}°C`;
+            pT.className = d.soc_temp_c >= 75 ? 'pill warn' : 'pill ok';
+          }
+          if (d.privacy_mic_on !== null && d.privacy_mic_on !== undefined) {
+            const pP = document.getElementById('pillPriv');
+            pP.textContent = d.privacy_mic_on ? 'MIC: ON' : 'MIC: CUT';
+            pP.className = d.privacy_mic_on ? 'pill ok' : 'pill warn';
+          }
+          if (d.user_present !== null && d.user_present !== undefined) {
+            document.getElementById('telRadar').textContent = d.user_present ? '在座 (ACTIVE)' : '离座 (AWAY)';
+          }
+          if (d.telemetry && d.telemetry.hid_keyboard_ready !== undefined) {
+            document.getElementById('telHid').textContent = d.telemetry.hid_keyboard_ready ? 'HID READY (/dev/hidg0)' : 'WS BRIDGE';
+          }
+          if (d.telemetry && (d.telemetry.ambient_temp_c !== null || d.telemetry.power_mw !== null)) {
+            const tStr = d.telemetry.ambient_temp_c !== null ? `${d.telemetry.ambient_temp_c}°C` : '--';
+            const pStr = d.telemetry.power_mw !== null ? `${(d.telemetry.power_mw / 1000).toFixed(2)}V` : '--';
+            document.getElementById('telEnv').textContent = `${tStr} | ${pStr}`;
+          }
           if (d.connected_pc) {
             document.getElementById('pillPC').textContent = 'PC: LINK';
             document.getElementById('pillPC').className = 'pill ok';
           }
+
+          const banner = (d.status_banner || '').toUpperCase();
           const card = document.getElementById('agentCard');
+          const lbl = document.getElementById('personaLabel');
+          const btnReset = document.getElementById('btnResetLatch');
           card.className = 'agent-card';
-          if ((d.status_banner || '').includes('APPROVED')) { mood = 'approved'; card.classList.add('approved'); }
-          else if ((d.status_banner || '').includes('REJECTED')) { mood = 'rejected'; card.classList.add('rejected'); }
-          else if ((d.status_banner || '').includes('TAP') || (d.status_banner || '').includes('PENDING')) { mood = 'pending'; card.classList.add('pending'); }
-          else { mood = 'standby'; }
+          btnReset.classList.toggle('show', Boolean(d.kill_latched));
+
+          if (d.kill_latched || banner.includes('KILL') || banner.includes('REJECTED')) {
+            mood = 'rejected';
+            card.classList.add('rejected');
+            lbl.textContent = d.kill_latched ? 'KILL-SWITCH LATCHED' : 'REJECTED';
+          } else if (banner.includes('APPROVED')) {
+            mood = 'approved';
+            card.classList.add('approved');
+            lbl.textContent = 'APPROVED · HID EXECUTED';
+          } else if (banner.includes('TAP') || banner.includes('PENDING')) {
+            mood = 'pending';
+            card.classList.add('pending');
+            lbl.textContent = 'WAITING PHYSICAL APPROVAL';
+          } else {
+            mood = 'standby';
+            lbl.textContent = 'STANDBY · 持续感知中';
+          }
         }
       };
       ws.onclose = () => {
@@ -241,6 +293,12 @@
     function sendDecision(decision) {
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'ui_decision', decision }));
+      }
+    }
+
+    function resetLatch() {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'reset_kill_latch' }));
       }
     }
 

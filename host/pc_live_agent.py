@@ -1,4 +1,6 @@
-"""AURA-X5 PC Host Live Agent: Streams Windows screen diffs + 224x224 thumb to RDK X5 BPU."""
+"""AURA-X5 PC Host Live Agent: Streams Windows screen diffs + 224x224/640x640 thumb to RDK X5 BPU,
+enforces privacy blocklist & 60s dedup cooldown, and verifies post-action desktop state changes.
+"""
 import asyncio
 import base64
 import ctypes
@@ -34,6 +36,7 @@ def get_active_window_title() -> str:
 async def main():
     detector = ScreenChangeDetector(diff_threshold=0.02)
     engine = ProactiveAgentEngine()
+    last_sent_event = None
     print(f"Connecting to AURA-X5 RDK X5 at {RDK_WS_URL}...")
     async with websockets.connect(RDK_WS_URL) as ws:
         print("Connected to RDK X5! Observing Windows desktop changes...")
@@ -44,19 +47,33 @@ async def main():
                 if data.get("type") == "decision":
                     res = engine.handle_physical_decision(data["decision"])
                     print(f"[RDK X5 HARDWARE DECISION] {res}")
+                    if data["decision"] == "approve" and last_sent_event is not None:
+                        await asyncio.sleep(0.4)
+                        post_shot = ImageGrab.grab().resize((640, 360))
+                        after_ev = detector.process_frame(np.asarray(post_shot))
+                        ver = engine.verify_post_action(
+                            res.get("proposal_id") or last_sent_event.frame_id,
+                            last_sent_event.sha256,
+                            after_ev,
+                        )
+                        print(f"[POST-ACTION VERIFICATION] {ver}")
                 else:
                     print(f"[RDK X5 BPU ACK] {data}")
 
         recv_task = asyncio.create_task(recv_events())
         try:
             while True:
-                shot = ImageGrab.grab().resize((224, 224))
+                shot = ImageGrab.grab().resize((640, 360))
                 ev = detector.process_frame(np.asarray(shot))
                 if ev is not None:
                     win = get_active_window_title()
                     prop = engine.evaluate_context(ev, win)
+                    if prop is None:
+                        await asyncio.sleep(1.5)
+                        continue
+                    last_sent_event = ev
                     buf = io.BytesIO()
-                    shot.save(buf, format="JPEG", quality=70)
+                    shot.save(buf, format="JPEG", quality=75)
                     payload = json.dumps({
                         "type": "proactive_proposal",
                         "evidence_frame_id": prop.evidence_frame_id,

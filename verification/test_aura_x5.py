@@ -113,12 +113,27 @@ class TestAuraX5System(unittest.TestCase):
         self.assertEqual(hit_test_touch(340, 20, "HOME"), "page_SENSORS")
         self.assertEqual(hit_test_touch(120, 270, "AGENT"), "approve")
         with tempfile.TemporaryDirectory() as td:
-            eng = ProactiveAgentEngine(log_path=Path(td) / "events.jsonl")
+            eng = ProactiveAgentEngine(log_path=Path(td) / "events.jsonl", dedup_cooldown_sec=60.0)
             ev = FrameEvent("frame-000001", 100.0, "abc12345", 0.12, 1920, 1080)
-            prop = eng.evaluate_context(ev, "Visual Studio Code")
+            prop = eng.evaluate_context(ev, "Visual Studio Code", now_ts=1000.0)
+            self.assertIsNotNone(prop)
             self.assertEqual(prop.action_type, "hid_ctrl_s")
+            # Same window + action within 60s cooldown must be deduplicated
+            self.assertIsNone(eng.evaluate_context(ev, "Visual Studio Code", now_ts=1020.0))
+            # Sensitive password window must be blocked
+            self.assertIsNone(eng.evaluate_context(ev, "1Password - Vault", now_ts=1100.0))
             res = eng.handle_physical_decision("approve", prop.proposal_id)
             self.assertTrue(res["verified"])
+            ev_after = FrameEvent("frame-000002", 105.0, "def67890", 0.08, 1920, 1080)
+            post = eng.verify_post_action(prop.proposal_id, ev.sha256, ev_after)
+            self.assertTrue(post["post_action_verified"])
+
+    def test_v3_7inch_console_stls_watertight(self):
+        fit_v3 = ROOT / "mechanical" / "v3" / "fit_check_v3.json"
+        self.assertTrue(fit_v3.exists(), "Missing V3 7.0-inch CAD fit_check_v3.json")
+        data = json.loads(fit_v3.read_text(encoding="utf-8"))
+        for part_name in ("v3_console_body", "v3_front_bezel", "v3_rear_service_cover", "v3_encoder_knob"):
+            self.assertTrue(data[part_name]["watertight"], f"{part_name} is not watertight")
 
     def test_hid_macro_reports(self):
         ctrl_s = macro_ctrl_s()
