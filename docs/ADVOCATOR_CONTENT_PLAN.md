@@ -22,7 +22,7 @@
 
 | # | Recommended Date | Format | Title | Article & Cover Path | Official Mention & Link | Status | Public URL & Verified Views |
 |---|---|---|---|---|---|---|---|
-| 1 | Ready Now | Tech Blog | 为什么纯软件桌面 Agent 不够？我用 D-Robotics RDK X5 造一台带物理隐私开关的具身“第二大脑” | [`01_aura_x5_embodied_desktop_agent.md`](./advocator_posts/01_aura_x5_embodied_desktop_agent.md) · `cover_01_aura_x5_overview.jpg` | D-Robotics / RDK X5 + Challenge Repo | **Ready (With Cover)** | `<url>` |
+| 1 | Ready Now | Flagship Essay | 别再让桌面 AI Agent 裸奔了：用 D-Robotics RDK X5 打造物理级隐私与硬件急停的“桌面第二大脑”（附源码、PCB 与真实踩坑复盘） | [`01_aura_x5_embodied_desktop_agent.md`](./advocator_posts/01_aura_x5_embodied_desktop_agent.md) · `cover_01_aura_x5_overview.jpg` | D-Robotics / RDK X5 + Challenge Repo | **Upgraded (Deep + Cover)** | `<url>` |
 | 2 | Ready Now | Benchmark Blog | 4K 桌面做中文 OCR 为什么准确率跌到 12%？面向 D-Robotics RDK X5 640×640 BPU 输入的缩放与切片量化实测 | [`02_4k_desktop_ocr_tiling_experiment_for_rdk_x5.md`](./advocator_posts/02_4k_desktop_ocr_tiling_experiment_for_rdk_x5.md) · `cover_02_4k_ocr_tiling.jpg` | D-Robotics RDK X5 + Model Zoo | **Ready (With Cover)** | `<url>` |
 | 3 | Ready Now | Hardware Blog | 从 KiCad 0 DRC 报错到免焊 60 FPS HDMI：给 D-Robotics RDK X5 设计桌面具身 AI 终端的双路线硬件实战 | [`03_kicad_zero_drc_hat_vs_solderless_hdmi.md`](./advocator_posts/03_kicad_zero_drc_hat_vs_solderless_hdmi.md) · `cover_03_dual_track_hardware.jpg` | D-Robotics RDK X5 + Docs | **Ready (With Cover)** | `<url>` |
 | 4 | Ready Now | Bring-Up Log | RDK X5 开箱、RDK Studio 联网与 10 TOPS BPU（YOLO11n + ES8326 I2S 麦克风）全流程实测实录 | [`04_rdk_x5_bringup_es8326_yolo11_bpu.md`](./advocator_posts/04_rdk_x5_bringup_es8326_yolo11_bpu.md) · `cover_04_stage1_bringup_yolo11.jpg` | RDK Studio + Docs + Challenge Repo | **Ready (With Cover)** | `<url>` |
