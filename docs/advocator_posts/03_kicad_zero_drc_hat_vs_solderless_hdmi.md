@@ -77,4 +77,6 @@
 - **官方赛事仓库（RDK 冬季挑战赛）**：[https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)
 - **RDK Studio 下载**：[https://developer.d-robotics.cc/en/rdkstudio](https://developer.d-robotics.cc/en/rdkstudio)
 
-下一篇我们将深入拆解 **RDK X5 USB-C OTG Composite Gadget（一根线模拟网卡 + 硬件键鼠）与 ROS 2 四节点实机联调**，敬请期待！
+下一篇我们将深入拆解 **RDK X5 开箱实测与 USB-C OTG / ROS 2 工程实战**，敬请期待！
+
+`#D-Robotics` `#RDKChallenge` `#RDKX5` `#KiCad` `#PCB设计` `#开源硬件` `#3D打印`

@@ -93,3 +93,5 @@ def approve_current(self, physical_source: str) -> Optional[ActionProposal]:
 - 官方赛事仓库：[https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)
 - RDK Studio 下载与上手：[https://developer.d-robotics.cc/en/rdkstudio](https://developer.d-robotics.cc/en/rdkstudio)
 - AURA-X5 开源代码仓库：[https://github.com/147qaz258-ead/AURA-X5](https://github.com/147qaz258-ead/AURA-X5)
+
+`#D-Robotics` `#RDKChallenge` `#RDKX5` `#Robotics` `#EdgeAI` `#具身智能` `#ROS2` `#开源硬件`

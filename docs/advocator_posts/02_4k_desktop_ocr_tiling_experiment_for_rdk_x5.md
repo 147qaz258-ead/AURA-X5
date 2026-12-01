@@ -93,3 +93,5 @@
 - 官方赛事仓库：[https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)
 - D-Robotics RDK 文档：[https://developer.d-robotics.cc/en/documentation](https://developer.d-robotics.cc/en/documentation)
 - AURA-X5 开源仓库：[https://github.com/147qaz258-ead/AURA-X5](https://github.com/147qaz258-ead/AURA-X5)
+
+`#D-Robotics` `#RDKChallenge` `#RDKX5` `#EdgeAI` `#BPU` `#OCR` `#计算机视觉`
