@@ -1,21 +1,10 @@
 # 别再让桌面 AI Agent 裸奔了：用 D-Robotics RDK X5 打造物理级隐私与硬件急停的“桌面第二大脑”（附源码、PCB 与真实踩坑复盘）
 
-> **可选高点击率标题备选（发布到知乎 / CSDN / 掘金时按平台调性任选其一）：**
-> - **知乎深度讨论向**：《2026 年的桌面 AI Agent 为什么让我不敢用？我用 RDK X5 造了一台带物理急停和硬件断电开关的“桌面第二大脑”》
-> - **CSDN / 掘金硬核工程向**：《从 Computer-Use 失控到硬件级信任边界：基于 D-Robotics RDK X5 的具身桌面 AI 终端架构与踩坑全复盘》
-> - **创客 / B 站专栏向**：《给电脑装一个物理外挂大脑！RDK X5 + 3D 打印双目终端 + 单线 USB-C 键鼠接管实战（开源可复刻）》
-
-> 本文为参加 **D-Robotics（地瓜机器人）Robotics Dream Keeper Challenge — 2026 Winter**（RDK 冬季挑战赛）的旗舰深度长文。  
+> 本文为参加 **D-Robotics（地瓜机器人）Robotics Dream Keeper Challenge — 2026 Winter**（RDK 冬季挑战赛）的工程实践深度长文。  
 > - 官方赛事仓库：[https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)  
 > - D-Robotics 开发者文档：[https://developer.d-robotics.cc/en/documentation](https://developer.d-robotics.cc/en/documentation)  
 > - RDK Studio 上手入口：[https://developer.d-robotics.cc/en/rdkstudio](https://developer.d-robotics.cc/en/rdkstudio)  
 > - 本项目完整开源仓库（含 ROS 2 / KiCad 0 DRC PCB / 3D 打印 STL / 测试套件）：[https://github.com/147qaz258-ead/AURA-X5](https://github.com/147qaz258-ead/AURA-X5)
-
-> **发帖上传本地配图指引（建议发布时删除本提示，用平台传图工具插入以下本地图，防裂图）：**  
-> - 文章封面：`aura_x5/docs/advocator_posts/covers/cover_01_aura_x5_overview.jpg`  
-> - 图 1（真机通电与 3D 打印双目具身原型）：`aura_x5/docs/evidence/stage1/02b_embodied_dual_eye_prototype.jpg`、`02a_rdk_x5_hardware_bringup.jpg`  
-> - 图 2（4K OCR 缩图崩坏实测对比）：`aura_x5/docs/evidence/prework/scale-comparison.png`  
-> - 图 3（KiCad 定制载板 3D 图 & 控制台 CAD）：`aura_x5/electronics/pcb_3d_top.png`、`aura_x5/mechanical/cad_preview.png`
 
 ---
 
@@ -45,34 +34,25 @@
 
 整套系统的核心闭环如下：
 
-```mermaid
-flowchart LR
-  subgraph HOST["Windows / Linux 主机（只采变化、不擅自执行）"]
-    SCR["12 FPS 屏幕变化采集\n(过滤静态画面 + SHA-256 存证)"]
-    CTX["活跃窗口上下文 + 主动建议生成"]
-  end
-
-  subgraph RDK["D-Robotics RDK X5（独立边缘大脑）"]
-    BPU["10 TOPS Bayes BPU\n(hbm_runtime 实时视觉感知)"]
-    ROS["ROS 2 四节点总线\n(Sensor / BPU / Gate / Bridge)"]
-    GATE["SafetyGatedAgentCore\n(纯物理审批状态机 + Kill-Switch)"]
-  end
-
-  subgraph HW["桌面具身实体交互层"]
-    UI["独立副屏 (60 FPS HDMI / 3.5寸触控) + 双目原型"]
-    ENC["EC11 实体旋钮（滚动浏览 / 按下批准）"]
-    KILL["Kill-Switch 急停（<50ms 清空队列+松键）"]
-    PRIV["DPDT 硬件开关（物理切断 3.3V 麦/摄电源轨）"]
-  end
-
-  SCR -->|"USB-C ECM / WS :8765"| ROS
-  CTX --> ROS
-  ROS --> BPU --> GATE
-  GATE --> UI
-  ENC -->|"唯一合法批准来源"| GATE
-  KILL -->|"GPIO Pin 7 锁存"| GATE
-  PRIV -->|"物理断电 V_PRIVACY_3V3"| HW
-  GATE -->|"仅物理确认后放行: /dev/hidg0"| HOST
+```text
+┌──────────────────────────────────────────────────────────────────────┐
+│ Windows / Linux 主机（只采变化、不擅自执行）                            │
+│  12 FPS 屏幕变化采集 (过滤静态画面 + SHA-256 存证) + 活跃窗口上下文      │
+└───────────────┬────────────────────────────────────────▲─────────────┘
+                │ USB-C ECM / WebSocket (:8765)          │ 仅物理确认后放行
+                ▼                                        │ /dev/hidg0 (HID键鼠)
+┌────────────────────────────────────────────────────────┴─────────────┐
+│ D-Robotics RDK X5（独立边缘大脑）                                      │
+│  10 TOPS Bayes BPU (hbm_runtime) ─► ROS 2 四节点总线 ─► SafetyGate   │
+└───────────────────────────────────────▲────────────────┬─────────────┘
+                                        │                ▼
+┌───────────────────────────────────────┴──────────────────────────────┐
+│ 桌面具身实体交互层                                                     │
+│  • 独立副屏 (60 FPS HDMI / 3.5寸触控) + 3D 打印双目原型                │
+│  • EC11 实体旋钮（滚动浏览 / 按下批准 = 唯一合法授权来源）             │
+│  • Kill-Switch 急停（GPIO Pin 7：<50ms 清空队列 + 全零松键）           │
+│  • DPDT 硬件隐私开关（物理切断 3.3V 麦克风/摄像头电源轨）               │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
 这套架构把原来混成一团的“看屏幕 → 猜意图 → 改电脑”强行撕成了四道物理隔离的防线：
@@ -186,4 +166,4 @@ D-Robotics RDK X5 恰好以极小的体积（85×56 mm）和 10 TOPS INT8 算力
 - **D-Robotics 官方开发者文档**：[https://developer.d-robotics.cc/en/documentation](https://developer.d-robotics.cc/en/documentation)
 - **RDK Studio 下载与快速入门**：[https://developer.d-robotics.cc/en/rdkstudio](https://developer.d-robotics.cc/en/rdkstudio)
 
-`#D-Robotics` `#RDKChallenge` `#RDKX5` `#Robotics` `#EdgeAI` `#具身智能` `#AIAgent` `#ROS2` `#开源硬件`
+#D-Robotics #RDKChallenge #RDKX5 #Robotics #EdgeAI #具身智能 #AIAgent #ROS2 #开源硬件

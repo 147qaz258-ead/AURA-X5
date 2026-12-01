@@ -1,14 +1,9 @@
 # 从裸脚本到机器人总线：在 D-Robotics RDK X5 上构建 ROS 2 四节点架构、多传感器时间同步与 Fail-Fast 基线
 
-![封面图：RDK X5 上的 ROS 2 四节点有向架构与多传感器时间同步](./covers/cover_08_ros2_four_nodes.jpg)
-
 > 本文为 **D-Robotics（地瓜机器人）Robotics Dream Keeper Challenge — 2026 Winter** 机器人系统架构实战（第 8 篇）。  
-> - 官方赛事仓库：[D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)  
+> - 官方赛事仓库：[https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)  
 > - RDK Course Demos：[https://github.com/D-Robotics/rdk-course-demos](https://github.com/D-Robotics/rdk-course-demos)  
 > - AURA-X5 ROS 2 功能包源码：[https://github.com/147qaz258-ead/AURA-X5/tree/main/ros2_ws/src/aura_x5_ros](https://github.com/147qaz258-ead/AURA-X5/tree/main/ros2_ws/src/aura_x5_ros)
-
-> **配图建议（发布平台上传时直接选用）：**  
-> 1. 16:9 专属封面图：`aura_x5/docs/advocator_posts/covers/cover_08_ros2_four_nodes.jpg`
 
 ---
 
@@ -25,25 +20,25 @@
 
 ## 二、四节点数据流与 Topic/Service 契约设计
 
-```mermaid
-flowchart TD
-  S["/aura_sensor_node\n(GPIO / UART Radar / I2C)"]
-  B["/aura_bpu_perception_node\n(hbm_runtime Continuous BPU)"]
-  G["/aura_safety_gate_node\n(SafetyGatedAgentCore)"]
-  A["/aura_actuator_ui_bridge_node\n(USB-C HID + HDMI/SPI UI)"]
+```text
+[/aura_sensor_node: GPIO / UART Radar / I2C]
+   ├── /aura/hardware_telemetry (2 Hz) ──────────► [/aura_actuator_ui_bridge_node]
+   ├── /aura/privacy_state (2 Hz + edge) ────────► [/aura_actuator_ui_bridge_node]
+   ├── /aura/radar_presence (5 Hz) ──────────────► [/aura_safety_gate_node]
+   ├── /aura/kill_switch (20 Hz + edge) ─────────► [/aura_safety_gate_node]
+   └── /aura/physical_input (event) ─────────────► [/aura_safety_gate_node]
 
-  A -->|"/aura/desktop_frame (1-5 Hz)"| B
-  A -->|"/aura/action_proposal"| G
-  A -->|"/aura/physical_input"| G
-  S -->|"/aura/hardware_telemetry (2 Hz)"| A
-  S -->|"/aura/radar_presence (5 Hz)"| G
-  S -->|"/aura/privacy_state (2 Hz + edge)"| A
-  S -->|"/aura/kill_switch (20 Hz + edge)"| G
-  S -->|"/aura/physical_input"| G
-  B -->|"/aura/perception_result (15 Hz)"| G
-  B -->|"/aura/bpu_metrics (2 Hz)"| A
-  G -->|"/aura/hid_command (gated)"| A
-  G -->|"/aura/ui_state (5 Hz)"| A
+[/aura_actuator_ui_bridge_node: USB-C HID + HDMI/SPI UI]
+   ├── /aura/desktop_frame (1-5 Hz) ─────────────► [/aura_bpu_perception_node]
+   └── /aura/action_proposal & /aura/physical_input ► [/aura_safety_gate_node]
+
+[/aura_bpu_perception_node: 10 TOPS hbm_runtime]
+   ├── /aura/perception_result (15 Hz) ──────────► [/aura_safety_gate_node]
+   └── /aura/bpu_metrics (2 Hz) ─────────────────► [/aura_actuator_ui_bridge_node]
+
+[/aura_safety_gate_node: SafetyGatedAgentCore]
+   ├── /aura/hid_command (gated) ────────────────► [/aura_actuator_ui_bridge_node]
+   └── /aura/ui_state (5 Hz) ────────────────────► [/aura_actuator_ui_bridge_node]
 ```
 
 ### 1. `/aura_sensor_node`（高频物理安全 + 真实传感，绝不造假）
@@ -76,4 +71,4 @@ flowchart TD
 - **D-Robotics 开发者文档**：[https://developer.d-robotics.cc/en/documentation](https://developer.d-robotics.cc/en/documentation)
 - **AURA-X5 ROS 2 包**：[https://github.com/147qaz258-ead/AURA-X5/tree/main/ros2_ws/src/aura_x5_ros](https://github.com/147qaz258-ead/AURA-X5/tree/main/ros2_ws/src/aura_x5_ros)
 
-`#D-Robotics` `#RDKChallenge` `#RDKX5` `#ROS2` `#TogetherROS` `#机器人架构` `#EdgeAI`
+#D-Robotics #RDKChallenge #RDKX5 #ROS2 #TogetherROS #机器人架构 #EdgeAI

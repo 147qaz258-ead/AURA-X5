@@ -1,17 +1,9 @@
 # RDK X5 开箱、RDK Studio 联网与 10 TOPS BPU（YOLO11n + ES8326 I2S 麦克风）全流程实测实录
 
-![封面图：D-Robotics RDK X5 开箱联网、I2S 麦克风与 YOLO11n BPU 实测](./covers/cover_04_stage1_bringup_yolo11.jpg)
-
 > 本文为 **D-Robotics（地瓜机器人）Robotics Dream Keeper Challenge — 2026 Winter** 开源工程实录第 4 篇。  
-> - 官方赛事仓库：[D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)  
+> - 官方赛事仓库：[https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)  
 > - RDK Studio 下载与文档：[https://developer.d-robotics.cc/en/rdkstudio](https://developer.d-robotics.cc/en/rdkstudio)  
 > - AURA-X5 开源代码仓库（含 Stage 1 原始日志与实测图）：[https://github.com/147qaz258-ead/AURA-X5](https://github.com/147qaz258-ead/AURA-X5)
-
-> **配图建议（发布平台上传时直接选用仓库内实图）：**  
-> 1. 16:9 专属封面图：`aura_x5/docs/advocator_posts/covers/cover_04_stage1_bringup_yolo11.jpg`  
-> 2. RDK Studio + SSH 联机实测图：`aura_x5/docs/evidence/stage1/01_flash_and_ssh.png`  
-> 3. 板载 ES8326 I2S 麦克风波形与外设总线：`aura_x5/docs/evidence/stage1/02_sensor_mic_i2s.png`  
-> 4. RDK X5 BPU 实测 YOLO11n 检测输出：`aura_x5/docs/evidence/stage1/03_first_ai_yolo11_bpu.png`
 
 ---
 
@@ -111,4 +103,4 @@ python3 ./ultralytics_yolo11.py \
 - **官方赛事仓库**：[https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)
 - **RDK 官方文档**：[https://developer.d-robotics.cc/en/documentation](https://developer.d-robotics.cc/en/documentation)
 
-`#D-Robotics` `#RDKChallenge` `#RDKX5` `#YOLO11` `#BPU` `#EdgeAI` `#嵌入式开发`
+#D-Robotics #RDKChallenge #RDKX5 #YOLO11 #BPU #EdgeAI #嵌入式开发

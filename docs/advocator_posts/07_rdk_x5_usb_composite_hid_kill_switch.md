@@ -1,14 +1,9 @@
 # 一根 Type-C 线搞定网络与硬件键鼠：D-Robotics RDK X5 USB-C Composite Gadget 与 Kill-Switch 安全门控实战
 
-![封面图：RDK X5 单线 USB-C Composite Gadget 与硬件 Kill-Switch 安全门控](./covers/cover_07_usbc_hid_kill_switch.jpg)
-
 > 本文为 **D-Robotics（地瓜机器人）Robotics Dream Keeper Challenge — 2026 Winter** 嵌入式系统与安全工程实战（第 7 篇）。  
-> - 官方赛事仓库：[D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)  
+> - 官方赛事仓库：[https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)  
 > - D-Robotics 开发者文档：[https://developer.d-robotics.cc/en/documentation](https://developer.d-robotics.cc/en/documentation)  
 > - AURA-X5 开源仓库：[https://github.com/147qaz258-ead/AURA-X5](https://github.com/147qaz258-ead/AURA-X5)
-
-> **配图建议（发布平台上传时直接选用）：**  
-> 1. 16:9 专属封面图：`aura_x5/docs/advocator_posts/covers/cover_07_usbc_hid_kill_switch.jpg`
 
 ---
 
@@ -73,4 +68,4 @@ def approve_current(self, physical_source: str) -> Optional[ActionProposal]:
 - **D-Robotics 开发者文档**：[https://developer.d-robotics.cc/en/documentation](https://developer.d-robotics.cc/en/documentation)
 - **AURA-X5 开源代码仓库**：[https://github.com/147qaz258-ead/AURA-X5](https://github.com/147qaz258-ead/AURA-X5)
 
-`#D-Robotics` `#RDKChallenge` `#RDKX5` `#USBGadget` `#HID` `#嵌入式安全` `#Linux内核`
+#D-Robotics #RDKChallenge #RDKX5 #USBGadget #HID #嵌入式安全 #Linux内核

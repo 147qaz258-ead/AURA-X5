@@ -1,14 +1,9 @@
 # D-Robotics RDK X5 副屏交互的双重演进：`/dev/mem` 寄存器级 C 驱动 3.5 寸屏 vs 零依赖 60 FPS HDMI Web 终端
 
-![封面图：RDK X5 3.5寸 SPI 寄存器级 C 驱动 vs 零依赖 60 FPS HDMI Web UI](./covers/cover_09_c_driver_vs_60fps_hdmi.jpg)
-
 > 本文为 **D-Robotics（地瓜机器人）Robotics Dream Keeper Challenge — 2026 Winter** 嵌入式显示与人机交互工程复盘（第 9 篇）。  
-> - 官方赛事仓库：[D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)  
+> - 官方赛事仓库：[https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)  
 > - D-Robotics 开发者文档：[https://developer.d-robotics.cc/en/documentation](https://developer.d-robotics.cc/en/documentation)  
 > - AURA-X5 开源代码仓库：[https://github.com/147qaz258-ead/AURA-X5](https://github.com/147qaz258-ead/AURA-X5)
-
-> **配图建议（发布平台上传时直接选用）：**  
-> 1. 16:9 专属封面图：`aura_x5/docs/advocator_posts/covers/cover_09_c_driver_vs_60fps_hdmi.jpg`
 
 ---
 
@@ -66,4 +61,4 @@ chromium-browser --kiosk --app=http://127.0.0.1:8080
 - **D-Robotics 开发者文档**：[https://developer.d-robotics.cc/en/documentation](https://developer.d-robotics.cc/en/documentation)
 - **AURA-X5 开源代码仓库**：[https://github.com/147qaz258-ead/AURA-X5](https://github.com/147qaz258-ead/AURA-X5)
 
-`#D-Robotics` `#RDKChallenge` `#RDKX5` `#嵌入式GUI` `#Linux驱动` `#HDMI` `#开源硬件`
+#D-Robotics #RDKChallenge #RDKX5 #嵌入式GUI #Linux驱动 #HDMI #开源硬件

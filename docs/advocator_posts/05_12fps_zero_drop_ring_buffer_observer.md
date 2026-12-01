@@ -1,14 +1,9 @@
 # 20 分钟 12 FPS 零丢帧：面向 D-Robotics RDK X5 边缘视觉协同的实时桌面采集与环形缓冲工程实录
 
-![封面图：12 FPS 零丢帧桌面屏幕采集与 10 帧环形缓冲管线](./covers/cover_05_12fps_ring_buffer.jpg)
-
 > 本文为 **D-Robotics（地瓜机器人）Robotics Dream Keeper Challenge — 2026 Winter** 工程实践第 5 篇。  
-> - 官方赛事仓库：[D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)  
+> - 官方赛事仓库：[https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)  
 > - D-Robotics 开发者文档：[https://developer.d-robotics.cc/en/documentation](https://developer.d-robotics.cc/en/documentation)  
 > - AURA-X5 开源代码仓库：[https://github.com/147qaz258-ead/AURA-X5](https://github.com/147qaz258-ead/AURA-X5)
-
-> **配图建议（发布平台上传时直接选用）：**  
-> 1. 16:9 专属封面图：`aura_x5/docs/advocator_posts/covers/cover_05_12fps_ring_buffer.jpg`
 
 ---
 
@@ -78,4 +73,4 @@ function remember(entry) {
 - **D-Robotics 开发者文档**：[https://developer.d-robotics.cc/en/documentation](https://developer.d-robotics.cc/en/documentation)
 - **AURA-X5 开源代码仓库**：[https://github.com/147qaz258-ead/AURA-X5](https://github.com/147qaz258-ead/AURA-X5)
 
-`#D-Robotics` `#RDKChallenge` `#RDKX5` `#EdgeAI` `#计算机视觉` `#FFmpeg` `#系统工程`
+#D-Robotics #RDKChallenge #RDKX5 #EdgeAI #计算机视觉 #FFmpeg #系统工程

@@ -1,15 +1,9 @@
 # 用 Python 代码画一台 15° 桌面 AI 终端：CadQuery 2.8.0 参数化外壳、散热风道与 Mesh 封闭性自动化校验
 
-![封面图：CadQuery 参数化 3D 打印外壳爆炸图与散热风道](./covers/cover_06_cadquery_enclosure.jpg)
-
 > 本文为 **D-Robotics（地瓜机器人）Robotics Dream Keeper Challenge — 2026 Winter** 机械结构工程分享（第 6 篇）。  
-> - 官方赛事仓库：[D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)  
+> - 官方赛事仓库：[https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter)  
 > - D-Robotics 开发者文档：[https://developer.d-robotics.cc/en/documentation](https://developer.d-robotics.cc/en/documentation)  
 > - AURA-X5 开源仓库（含 `generate_mechanical.py`、`STEP` 与可直接切片的 `STL`）：[https://github.com/147qaz258-ead/AURA-X5](https://github.com/147qaz258-ead/AURA-X5)
-
-> **配图建议（发布平台上传时直接选用仓库内实图）：**  
-> 1. 16:9 专属封面图：`aura_x5/docs/advocator_posts/covers/cover_06_cadquery_enclosure.jpg`  
-> 2. 真实 CadQuery 装配渲染图：`aura_x5/mechanical/cad_preview.png`
 
 ---
 
@@ -79,4 +73,4 @@ RDK X5 在持续跑 10 TOPS BPU 并发推理时必须压住核心温升（工程
 - **D-Robotics 开发者文档**：[https://developer.d-robotics.cc/en/documentation](https://developer.d-robotics.cc/en/documentation)
 - **AURA-X5 机械结构文件**：[https://github.com/147qaz258-ead/AURA-X5/tree/main/mechanical](https://github.com/147qaz258-ead/AURA-X5/tree/main/mechanical)
 
-`#D-Robotics` `#RDKChallenge` `#RDKX5` `#CadQuery` `#3D打印` `#开源硬件` `#结构设计`
+#D-Robotics #RDKChallenge #RDKX5 #CadQuery #3D打印 #开源硬件 #结构设计
