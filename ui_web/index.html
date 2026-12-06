@@ -3,29 +3,30 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AURA-X5 · 7.0" 具身主动式桌面智能体</title>
+  <title>AURA-X5 · 桌面主动陪伴小助手</title>
   <style>
     :root {
-      --bg: #070b14;
-      --panel: rgba(18, 25, 42, 0.86);
-      --border: rgba(96, 165, 250, 0.25);
+      --bg: #080d1a;
+      --panel: rgba(16, 24, 44, 0.88);
+      --card-soft: rgba(24, 35, 62, 0.72);
+      --border: rgba(125, 211, 252, 0.22);
       --accent: #38bdf8;
-      --green: #22c55e;
-      --red: #ef4444;
-      --amber: #f59e0b;
-      --purple: #a78bfa;
-      --text: #f1f5f9;
+      --accent-2: #a78bfa;
+      --mint: #34d399;
+      --warm: #fbbf24;
+      --rose: #fb7185;
+      --text: #f8fafc;
       --muted: #94a3b8;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
     body {
-      background: radial-gradient(circle at 20% 20%, #0f172a 0%, var(--bg) 70%);
+      background: radial-gradient(circle at 18% 22%, #131f3b 0%, var(--bg) 72%);
       color: var(--text);
-      font-family: "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+      font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
       height: 100vh;
       overflow: hidden;
       display: grid;
-      grid-template-rows: 46px 1fr 54px;
+      grid-template-rows: 44px 1fr 48px;
       padding: 8px 10px;
       gap: 8px;
     }
@@ -35,103 +36,256 @@
       justify-content: space-between;
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 12px;
+      border-radius: 14px;
       padding: 0 12px;
     }
-    .brand { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; }
+    .brand { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; color: #e0f2fe; }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
-    .pills { display: flex; gap: 6px; flex-wrap: nowrap; }
+    .pills { display: flex; gap: 6px; align-items: center; }
     .pill {
       padding: 3px 9px;
       border-radius: 999px;
       font-size: 11px;
-      font-weight: 700;
-      background: rgba(51, 65, 85, 0.6);
+      font-weight: 600;
+      background: rgba(51, 65, 85, 0.55);
       border: 1px solid rgba(148, 163, 184, 0.25);
+      color: #cbd5e1;
       white-space: nowrap;
     }
-    .pill.ok { background: rgba(22, 163, 74, 0.25); border-color: rgba(34, 197, 94, 0.55); color: #86efac; }
-    .pill.warn { background: rgba(239, 68, 68, 0.28); border-color: rgba(239, 68, 68, 0.6); color: #fca5a5; }
-    .pill.shield { background: rgba(139, 92, 246, 0.28); border-color: rgba(167, 139, 250, 0.65); color: #ddd6fe; }
+    .pill.ok { background: rgba(16, 185, 129, 0.22); border-color: rgba(52, 211, 153, 0.55); color: #a7f3d0; }
+    .pill.shield { background: rgba(167, 139, 250, 0.24); border-color: rgba(167, 139, 250, 0.6); color: #ede9fe; }
+    .pill.warm { background: rgba(251, 191, 36, 0.2); border-color: rgba(251, 191, 36, 0.55); color: #fde68a; }
+
     main {
       display: grid;
-      grid-template-columns: 232px 1fr;
+      grid-template-columns: 244px 1fr;
       gap: 10px;
       min-height: 0;
     }
-    .left-col, .agent-card {
+    .mascot-panel, .workspace-panel {
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 10px 12px;
+      border-radius: 16px;
+      padding: 10px;
       display: flex;
       flex-direction: column;
       min-height: 0;
     }
-    .left-col { align-items: center; justify-content: space-between; gap: 6px; }
-    canvas#auraCanvas { width: 132px; height: 132px; flex-shrink: 0; }
-    .persona-state { font-size: 12px; font-weight: 700; color: var(--accent); text-align: center; }
-    .preview-box {
-      width: 100%;
-      aspect-ratio: 16 / 9;
-      background: #020617;
-      border: 1px solid rgba(96, 165, 250, 0.25);
-      border-radius: 9px;
-      overflow: hidden;
+    .mascot-panel {
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
       position: relative;
+    }
+    .avatar-stage {
+      position: relative;
+      width: 214px;
+      height: 214px;
+      border-radius: 16px;
+      overflow: hidden;
+      background: #090e1c;
+      border: 1px solid rgba(125, 211, 252, 0.28);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
       display: flex;
       align-items: center;
       justify-content: center;
     }
-    .preview-box img { width: 100%; height: 100%; object-fit: cover; display: none; }
-    .preview-empty { font-size: 11px; color: var(--muted); text-align: center; padding: 6px; line-height: 1.4; }
-    .preview-tag {
+    canvas#auraCanvas {
       position: absolute;
-      left: 5px;
-      top: 4px;
-      background: rgba(2, 6, 23, 0.78);
-      padding: 2px 6px;
-      border-radius: 6px;
-      font-size: 10px;
-      color: #93c5fd;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      opacity: 0.55;
     }
-    .agent-card { justify-content: space-between; transition: border-color 0.25s, box-shadow 0.25s; gap: 6px; }
-    .agent-card.approved { border-color: var(--green); box-shadow: 0 0 20px rgba(34, 197, 94, 0.22); }
-    .agent-card.rejected { border-color: var(--red); box-shadow: 0 0 20px rgba(239, 68, 68, 0.24); }
-    .agent-card.pending  { border-color: var(--amber); box-shadow: 0 0 20px rgba(245, 158, 11, 0.18); }
-    .card-meta { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; gap: 8px; }
-    .card-title { font-size: 19px; font-weight: 700; color: #e0f2fe; margin: 4px 0; line-height: 1.22; }
-    .card-body { font-size: 13.5px; line-height: 1.42; color: #cbd5e1; overflow: hidden; }
-    .hist-box {
+    @keyframes floatSoft {
+      0%, 100% { transform: translateY(0px) scale(1.01); }
+      50% { transform: translateY(-3px) scale(1.02); }
+    }
+    #avatarImg {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      animation: floatSoft 4.2s ease-in-out infinite;
+    }
+    .mood-badge {
+      position: absolute;
+      bottom: 7px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 2;
+      background: rgba(8, 13, 26, 0.84);
+      border: 1px solid rgba(125, 211, 252, 0.45);
+      color: #e0f2fe;
       font-size: 11px;
-      color: var(--muted);
-      background: rgba(15, 23, 42, 0.75);
-      border-radius: 8px;
-      padding: 5px 8px;
-      line-height: 1.35;
-      max-height: 44px;
-      overflow: hidden;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
     }
+    .persona-tabs {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 5px;
+    }
+    .persona-btn {
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: rgba(30, 41, 59, 0.72);
+      color: #cbd5e1;
+      border-radius: 10px;
+      padding: 6px 2px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .persona-btn.active {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .multi-agent-row {
+      width: 100%;
+      text-align: center;
+      font-size: 10.5px;
+      color: var(--muted);
+      background: rgba(15, 23, 42, 0.72);
+      padding: 4px 6px;
+      border-radius: 8px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .workspace-panel { justify-content: space-between; gap: 8px; }
+    .view-switch {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .tabs { display: flex; gap: 6px; }
+    .tab-btn {
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: rgba(30, 41, 59, 0.65);
+      color: #cbd5e1;
+      border-radius: 10px;
+      padding: 5px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.35), rgba(167, 139, 250, 0.32));
+      border-color: rgba(125, 211, 252, 0.65);
+      color: #fff;
+    }
+    .win-badge {
+      font-size: 11px;
+      color: #93c5fd;
+      background: rgba(15, 23, 42, 0.75);
+      padding: 4px 9px;
+      border-radius: 999px;
+      max-width: 170px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tab-page {
+      flex: 1;
+      min-height: 0;
+      display: none;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .tab-page.active { display: flex; }
+
+    .bubble-card {
+      flex: 1;
+      background: var(--card-soft);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 6px;
+      transition: border-color 0.25s;
+    }
+    .bubble-card.pending { border-color: rgba(251, 191, 36, 0.7); }
+    .bubble-card.approved { border-color: rgba(52, 211, 153, 0.75); }
+    .bubble-card.privacy { border-color: rgba(167, 139, 250, 0.75); }
+    .bubble-say { font-size: 11.5px; color: var(--accent); font-weight: 700; }
+    .bubble-title { font-size: 18px; font-weight: 700; color: #f8fafc; line-height: 1.28; }
+    .bubble-body { font-size: 13.5px; color: #cbd5e1; line-height: 1.48; }
+
+    .memory-list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-right: 4px;
+    }
+    .memory-item {
+      background: var(--card-soft);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: 10px;
+      padding: 7px 10px;
+      font-size: 12.5px;
+      color: #e2e8f0;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .mem-tag {
+      background: rgba(56, 189, 248, 0.22);
+      color: #7dd3fc;
+      border-radius: 6px;
+      padding: 2px 6px;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .preview-panel {
+      flex: 1;
+      background: #050914;
+      border-radius: 14px;
+      border: 1px solid rgba(125, 211, 252, 0.25);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      position: relative;
+    }
+    .preview-panel img { max-width: 100%; max-height: 100%; object-fit: contain; display: none; }
+    .preview-tip { font-size: 13px; color: var(--muted); text-align: center; line-height: 1.6; padding: 12px; }
+
     .quick-bar {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
       gap: 6px;
     }
     .btn-quick {
-      background: rgba(30, 41, 59, 0.9);
-      border: 1px solid rgba(96, 165, 250, 0.28);
-      border-radius: 9px;
+      background: rgba(30, 41, 59, 0.88);
+      border: 1px solid rgba(125, 211, 252, 0.26);
+      border-radius: 10px;
       padding: 7px 4px;
       font-size: 12px;
       font-weight: 600;
       color: #e2e8f0;
       cursor: pointer;
     }
-    .btn-quick:active { transform: scale(0.96); }
-    .actions { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; }
+    .btn-quick:active { transform: scale(0.97); }
+    .actions { display: grid; grid-template-columns: 1.25fr 1fr auto; gap: 8px; }
     .btn-main {
       border: none;
-      border-radius: 10px;
+      border-radius: 11px;
       padding: 10px 12px;
       font-size: 14px;
       font-weight: 700;
@@ -139,10 +293,11 @@
       color: #fff;
     }
     .btn-main:active { transform: scale(0.97); }
-    .btn-approve { background: linear-gradient(135deg, #16a34a, #15803d); }
-    .btn-reject  { background: linear-gradient(135deg, #dc2626, #b91c1c); }
-    .btn-reset   { background: rgba(51, 65, 85, 0.92); border: 1px solid rgba(148, 163, 184, 0.35); font-size: 12px; display: none; }
+    .btn-yes { background: linear-gradient(135deg, #0ea5e9, #2563eb); }
+    .btn-no  { background: rgba(71, 85, 105, 0.85); color: #e2e8f0; }
+    .btn-reset { background: rgba(244, 63, 94, 0.88); font-size: 12px; display: none; }
     .btn-reset.show { display: block; }
+
     footer {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
@@ -151,129 +306,172 @@
     .tele {
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 6px 10px;
+      border-radius: 11px;
+      padding: 5px 10px;
       display: flex;
       flex-direction: column;
       justify-content: center;
-      gap: 1px;
     }
     .tele-k { font-size: 10px; color: var(--muted); }
     .tele-v { font-size: 12px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
     @media (min-width: 1100px) {
-      body { grid-template-rows: 60px 1fr 70px; padding: 14px 20px; gap: 14px; }
+      body { grid-template-rows: 56px 1fr 62px; padding: 14px 18px; gap: 12px; }
       main { grid-template-columns: 320px 1fr; gap: 16px; }
-      canvas#auraCanvas { width: 200px; height: 200px; }
-      .card-title { font-size: 26px; }
-      .card-body { font-size: 16px; }
+      .avatar-stage { width: 280px; height: 280px; }
+      .bubble-title { font-size: 24px; }
+      .bubble-body { font-size: 16px; }
     }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
-      <div class="dot" id="statusDot"></div>
-      <span>AURA-X5 · 7.0" 具身主动式智能体</span>
+      <div class="dot"></div>
+      <span>小鲸鱼桌面陪伴助手</span>
     </div>
     <div class="pills">
-      <div class="pill" id="pillPC">PC: WAIT</div>
-      <div class="pill ok" id="pillBPU">BPU: 10 TOPS</div>
-      <div class="pill" id="pillTemp">TEMP: --°C</div>
-      <div class="pill" id="pillPriv">SHIELD: OFF</div>
+      <div class="pill" id="pillPC">等待电脑上线</div>
+      <div class="pill ok" id="pillBPU">芯片加速就绪</div>
+      <div class="pill" id="pillTemp">温度 --°C</div>
+      <div class="pill" id="pillPriv">视线正常</div>
     </div>
   </header>
 
   <main>
-    <section class="left-col">
-      <canvas id="auraCanvas" width="220" height="220"></canvas>
-      <div class="persona-state" id="personaLabel">STANDBY · 主动感知中</div>
-      <div class="preview-box">
-        <span class="preview-tag" id="winTag">Desktop</span>
-        <img id="pcPreview" alt="PC Preview" />
-        <div class="preview-empty" id="previewEmpty">等待 PC 屏幕画面同步…<br/>(运行 pc_live_agent.py)</div>
+    <section class="mascot-panel">
+      <div class="avatar-stage">
+        <canvas id="auraCanvas" width="220" height="220"></canvas>
+        <img id="avatarImg" src="assets/avatars/deepseek_idle.png" alt="AI助手立绘" />
+        <div class="mood-badge" id="moodBadge">乖巧陪伴中</div>
+      </div>
+
+      <div class="persona-tabs">
+        <button class="persona-btn active" id="pBtnDeepseek" onclick="selectPersona('deepseek')">小鲸鱼</button>
+        <button class="persona-btn" id="pBtnGemini" onclick="selectPersona('gemini')">双子星</button>
+        <button class="persona-btn" id="pBtnGpt" onclick="selectPersona('gpt')">翠微秘书</button>
+      </div>
+
+      <div class="multi-agent-row">
+        已联通：记忆管家 · 编程助手 · 速读秘书
       </div>
     </section>
 
-    <section class="agent-card" id="agentCard">
-      <div style="min-height:0; display:flex; flex-direction:column; flex:1;">
-        <div class="card-meta">
-          <span id="frameMeta">Frame: idle</span>
-          <span id="statusBanner">READY</span>
+    <section class="workspace-panel">
+      <div class="view-switch">
+        <div class="tabs">
+          <button class="tab-btn active" id="tabBtnReport" onclick="switchTab('report')">贴心汇报</button>
+          <button class="tab-btn" id="tabBtnMemory" onclick="switchTab('memory')">今日记忆</button>
+          <button class="tab-btn" id="tabBtnScreen" onclick="switchTab('screen')">桌面画面</button>
         </div>
-        <div class="card-title" id="propTitle">等待 PC 桌面上下文…</div>
-        <div class="card-body" id="propSummary">
-          AURA-X5 已就绪。支持实时捕获 PC 屏幕上下文、NPU 加速分析、隐私窗口自动脱敏及双向安全确认。
+        <div class="win-badge" id="winBadge">当前窗口：我的桌面</div>
+      </div>
+
+      <div class="tab-page active" id="pageReport">
+        <div class="bubble-card" id="bubbleCard">
+          <div class="bubble-say" id="bubbleSay">小助手对你说：</div>
+          <div class="bubble-title" id="propTitle">早安~ 我已经准备好陪你工作啦</div>
+          <div class="bubble-body" id="propSummary">
+            我会默默记住你今天在忙的事情，顺手帮你整理报错、保存进度、汇总页面要点，联通多个小助手一起替你分担。
+          </div>
         </div>
       </div>
 
-      <div class="hist-box" id="histBox">最近动作: 暂无历史记录</div>
+      <div class="tab-page" id="pageMemory">
+        <div class="memory-list" id="memoryList">
+          <div class="memory-item"><span class="mem-tag">记忆管家</span><span>桌面陪伴已上线，开始自动记录今日工作流</span></div>
+        </div>
+      </div>
+
+      <div class="tab-page" id="pageScreen">
+        <div class="preview-panel">
+          <img id="pcPreview" alt="桌面同步缩略图" />
+          <div class="preview-tip" id="previewEmpty">电脑端上线后，这里会轻轻同步你正在忙的画面缩略图~</div>
+        </div>
+      </div>
 
       <div class="quick-bar">
-        <button class="btn-quick" onclick="sendCommand('capture_now')">截屏感知</button>
-        <button class="btn-quick" onclick="sendCommand('trigger_save')">保存 Ctrl+S</button>
-        <button class="btn-quick" onclick="sendCommand('bpu_scan')">BPU 检测</button>
-        <button class="btn-quick" onclick="sendCommand('toggle_privacy')">切换隐私盾</button>
+        <button class="btn-quick" onclick="sendCommand('capture_now')">帮我记一笔</button>
+        <button class="btn-quick" onclick="sendCommand('trigger_save')">顺手保存</button>
+        <button class="btn-quick" onclick="sendCommand('bpu_scan')">看一眼画面</button>
+        <button class="btn-quick" onclick="sendCommand('toggle_privacy')">遮眼保护隐私</button>
       </div>
 
       <div class="actions">
-        <button class="btn-main btn-approve" onclick="sendDecision('approve')">批准执行 [Enter]</button>
-        <button class="btn-main btn-reject" onclick="sendDecision('reject')">拒绝 / 急停 [Esc]</button>
-        <button class="btn-main btn-reset" id="btnResetLatch" onclick="resetLatch()">解除急停锁</button>
+        <button class="btn-main btn-yes" onclick="sendDecision('approve')">好的，就这么办</button>
+        <button class="btn-main btn-no" onclick="sendDecision('reject')">先不用啦</button>
+        <button class="btn-main btn-reset" id="btnResetLatch" onclick="resetLatch()">恢复互动</button>
       </div>
     </section>
   </main>
 
   <footer>
-    <div class="tele"><span class="tele-k">10-TOPS BPU</span><span class="tele-v" id="tBpu">就绪</span></div>
-    <div class="tele"><span class="tele-k">USB-C HID 通道</span><span class="tele-v" id="tHid">探测中…</span></div>
-    <div class="tele"><span class="tele-k">传感器总线</span><span class="tele-v" id="tSensor">探测中…</span></div>
-    <div class="tele"><span class="tele-k">安全门控</span><span class="tele-v" id="tGate">ARMED (物理+确认)</span></div>
+    <div class="tele"><span class="tele-k">智能加速引擎</span><span class="tele-v" id="tBpu">10 TOPS 待命</span></div>
+    <div class="tele"><span class="tele-k">桌面协同通道</span><span class="tele-v" id="tHid">无线协同已开启</span></div>
+    <div class="tele"><span class="tele-k">机载感知</span><span class="tele-v" id="tSensor">声卡/总线就绪</span></div>
+    <div class="tele"><span class="tele-k">最近处理结果</span><span class="tele-v" id="tGate">守护模式已开启</span></div>
   </footer>
 
   <script>
     let ws = null;
-    let mode = "standby";
+    let activePersona = "deepseek";
+    let currentMood = "idle";
     const canvas = document.getElementById("auraCanvas");
     const ctx = canvas.getContext("2d");
 
-    function renderOrb(ts) {
+    function renderHalo(ts) {
       const t = ts * 0.002;
       const w = canvas.width, h = canvas.height, cx = w / 2, cy = h / 2;
       ctx.clearRect(0, 0, w, h);
-      let c1 = "#38bdf8", c2 = "#6366f1", pulse = Math.sin(t) * 5;
-      if (mode === "pending")  { c1 = "#f59e0b"; c2 = "#ef4444"; pulse = Math.sin(t * 2.5) * 9; }
-      if (mode === "approved") { c1 = "#22c55e"; c2 = "#10b981"; pulse = Math.sin(t * 2.0) * 6; }
-      if (mode === "rejected") { c1 = "#ef4444"; c2 = "#991b1b"; pulse = Math.sin(t * 3.5) * 3; }
-
-      const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, 86 + pulse);
-      grad.addColorStop(0, c1);
-      grad.addColorStop(0.58, c2 + "88");
-      grad.addColorStop(1, "rgba(7,11,20,0)");
-      ctx.fillStyle = grad;
+      let c1 = "#38bdf8", c2 = "#6366f1";
+      if (activePersona === "gemini") { c1 = "#a78bfa"; c2 = "#38bdf8"; }
+      if (activePersona === "gpt") { c1 = "#34d399"; c2 = "#0ea5e9"; }
+      const r = 92 + Math.sin(t) * 6;
+      const g = ctx.createRadialGradient(cx, cy, 18, cx, cy, r);
+      g.addColorStop(0, c1 + "55");
+      g.addColorStop(0.65, c2 + "22");
+      g.addColorStop(1, "rgba(8,13,26,0)");
+      ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(cx, cy, 94 + pulse, 0, Math.PI * 2);
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
-
-      ctx.strokeStyle = c1;
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      for (let i = 0; i <= 72; i++) {
-        const a = (i / 72) * Math.PI * 2;
-        const r = 64 + Math.sin(a * 4 + t * 2) * (mode === "pending" ? 5 : 2.5);
-        const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-
-      const eyeOffset = mode === "rejected" ? 0 : Math.sin(t * 0.7) * 4;
-      ctx.fillStyle = "#f8fafc";
-      const eyeH = mode === "approved" ? 13 : 10;
-      ctx.beginPath(); ctx.ellipse(cx - 20 + eyeOffset, cy - 2, 7, eyeH, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.ellipse(cx + 20 + eyeOffset, cy - 2, 7, eyeH, 0, 0, Math.PI * 2); ctx.fill();
-
-      requestAnimationFrame(renderOrb);
+      requestAnimationFrame(renderHalo);
     }
-    requestAnimationFrame(renderOrb);
+    requestAnimationFrame(renderHalo);
+
+    function updateAvatarImage() {
+      const img = document.getElementById("avatarImg");
+      if (activePersona === "gemini") {
+        img.src = currentMood === "privacy" ? "assets/avatars/deepseek_privacy.png" : "assets/avatars/gemini_star.png";
+      } else if (activePersona === "gpt") {
+        img.src = currentMood === "privacy" ? "assets/avatars/deepseek_privacy.png" : "assets/avatars/gpt_emerald.png";
+      } else {
+        const map = {
+          idle: "assets/avatars/deepseek_idle.png",
+          working: "assets/avatars/deepseek_working.png",
+          happy: "assets/avatars/deepseek_happy.png",
+          privacy: "assets/avatars/deepseek_privacy.png",
+        };
+        img.src = map[currentMood] || map.idle;
+      }
+    }
+
+    function selectPersona(name) {
+      activePersona = name;
+      document.getElementById("pBtnDeepseek").classList.toggle("active", name === "deepseek");
+      document.getElementById("pBtnGemini").classList.toggle("active", name === "gemini");
+      document.getElementById("pBtnGpt").classList.toggle("active", name === "gpt");
+      updateAvatarImage();
+    }
+
+    function switchTab(tab) {
+      document.getElementById("tabBtnReport").classList.toggle("active", tab === "report");
+      document.getElementById("tabBtnMemory").classList.toggle("active", tab === "memory");
+      document.getElementById("tabBtnScreen").classList.toggle("active", tab === "screen");
+      document.getElementById("pageReport").classList.toggle("active", tab === "report");
+      document.getElementById("pageMemory").classList.toggle("active", tab === "memory");
+      document.getElementById("pageScreen").classList.toggle("active", tab === "screen");
+    }
 
     function connectWS() {
       const host = location.hostname || "127.0.0.1";
@@ -282,18 +480,16 @@
         const data = JSON.parse(ev.data);
         if (data.type !== "ui_state") return;
 
-        document.getElementById("propTitle").textContent = data.proposal_title || "等待指令";
+        document.getElementById("propTitle").textContent = data.proposal_title || "随时待命中~";
         document.getElementById("propSummary").textContent = data.proposal_summary || "";
-        document.getElementById("frameMeta").textContent = `Frame: ${data.evidence_frame_id || "idle"} · Diff ${data.diff_pct || 0}%`;
-        document.getElementById("statusBanner").textContent = data.status_banner || "READY";
-        document.getElementById("winTag").textContent = (data.window_title || "Desktop").slice(0, 26);
+        document.getElementById("winBadge").textContent = `在忙：${(data.window_title || "我的桌面").slice(0, 16)}`;
 
         const imgEl = document.getElementById("pcPreview");
         const emptyEl = document.getElementById("previewEmpty");
         if (data.privacy_shield) {
           imgEl.style.display = "none";
           emptyEl.style.display = "block";
-          emptyEl.innerHTML = "🔒 隐私屏蔽已激活<br/>敏感窗口画面已本地截断";
+          emptyEl.innerHTML = "已进入隐私守护状态<br/>敏感窗口画面我不偷看哦~";
         } else if (data.preview_b64) {
           imgEl.src = "data:image/jpeg;base64," + data.preview_b64;
           imgEl.style.display = "block";
@@ -301,57 +497,82 @@
         }
 
         const pillPC = document.getElementById("pillPC");
-        pillPC.textContent = data.connected_pc ? "PC: LINKED" : "PC: WAIT";
+        pillPC.textContent = data.connected_pc ? "桌面已连通" : "等待电脑上线";
         pillPC.className = "pill " + (data.connected_pc ? "ok" : "");
 
         const pillPriv = document.getElementById("pillPriv");
         if (data.privacy_shield) {
-          pillPriv.textContent = "SHIELD: ON";
+          pillPriv.textContent = "已遮眼避嫌";
           pillPriv.className = "pill shield";
         } else {
-          pillPriv.textContent = data.privacy_mic_on === false ? "MIC: MUTED" : "SHIELD: OFF";
+          pillPriv.textContent = "视线正常";
           pillPriv.className = "pill";
         }
 
         const pillTemp = document.getElementById("pillTemp");
         if (typeof data.soc_temp_c === "number") {
-          pillTemp.textContent = `SoC: ${data.soc_temp_c.toFixed(1)}°C`;
-          pillTemp.className = "pill " + (data.soc_temp_c >= 70 ? "warn" : "ok");
+          pillTemp.textContent = `核心 ${data.soc_temp_c.toFixed(1)}°C`;
+          pillTemp.className = "pill " + (data.soc_temp_c >= 70 ? "warm" : "ok");
         }
 
         const pillBpu = document.getElementById("pillBPU");
         const tBpu = document.getElementById("tBpu");
         if (typeof data.bpu_ms === "number") {
-          pillBpu.textContent = `BPU: ${data.bpu_fps || "--"} FPS`;
-          tBpu.textContent = `${data.bpu_model || "YOLO"} · ${data.bpu_ms}ms`;
+          pillBpu.textContent = `感知 ${data.bpu_fps || "--"} 帧/秒`;
+          tBpu.textContent = `本地视觉 · ${data.bpu_ms} 毫秒`;
         } else {
-          tBpu.textContent = data.bpu_model ? `待推理 (${data.bpu_model.slice(0,18)})` : "就绪";
+          tBpu.textContent = "本地 AI 引擎待命";
         }
 
-        if (Array.isArray(data.history) && data.history.length > 0) {
-          document.getElementById("histBox").textContent = data.history.join(" | ");
+        if (Array.isArray(data.memory_journal) && data.memory_journal.length > 0) {
+          const list = document.getElementById("memoryList");
+          list.innerHTML = data.memory_journal.map((item) => {
+            const safeAgent = String(item.agent || "记忆管家").replace(/</g, "&lt;");
+            const safeText = String(item.text || "").replace(/</g, "&lt;");
+            const safeTime = String(item.time || "").replace(/</g, "&lt;");
+            return `<div class="memory-item"><span class="mem-tag">${safeTime} ${safeAgent}</span><span>${safeText}</span></div>`;
+          }).join("");
         }
 
         const tel = data.telemetry || {};
-        document.getElementById("tHid").textContent = tel.hid_keyboard_ready ? "HID READY (/dev/hidg0)" : "Wi-Fi 安全执行通道";
+        document.getElementById("tHid").textContent = tel.hid_keyboard_ready ? "物理直连键盘就绪" : "Wi-Fi 双向同步中";
         document.getElementById("tSensor").textContent =
-          `Audio:${tel.i2s_audio_es8326 ? "OK" : "OFF"} | 40Pin:${tel.i2c_bus5 ? "I2C" : "RDY"}`;
-        document.getElementById("tGate").textContent = data.kill_latched ? "LATCHED (已锁死)" : "ARMED (安全门控就绪)";
+          `语音${tel.i2s_audio_es8326 ? "正常" : "待机"} · 扩展总线${tel.i2c_bus5 ? "在线" : "就绪"}`;
 
+        if (Array.isArray(data.history) && data.history.length > 0) {
+          document.getElementById("tGate").textContent = data.history[0];
+        } else {
+          document.getElementById("tGate").textContent = data.kill_latched ? "已暂停动作（可恢复）" : "放心托管 · 安全保护中";
+        }
         document.getElementById("btnResetLatch").classList.toggle("show", !!data.kill_latched);
 
-        const card = document.getElementById("agentCard");
-        const label = document.getElementById("personaLabel");
-        card.classList.remove("approved", "rejected", "pending");
-        if (data.kill_latched || (data.status_banner || "").includes("REJECT")) {
-          mode = "rejected"; card.classList.add("rejected"); label.textContent = "SAFE HALT · 已拒绝 / 急停";
-        } else if ((data.status_banner || "").includes("PENDING")) {
-          mode = "pending"; card.classList.add("pending"); label.textContent = "AWAITING · 请在触屏确认";
-        } else if ((data.status_banner || "").includes("APPROVED") || (data.status_banner || "").includes("VERIFIED")) {
-          mode = "approved"; card.classList.add("approved"); label.textContent = "EXECUTED · 执行并校验成功";
+        const card = document.getElementById("bubbleCard");
+        const moodBadge = document.getElementById("moodBadge");
+        const bubbleSay = document.getElementById("bubbleSay");
+        card.classList.remove("pending", "approved", "privacy");
+        const st = String(data.status_banner || "");
+
+        if (data.privacy_shield || data.kill_latched) {
+          currentMood = "privacy";
+          card.classList.add("privacy");
+          moodBadge.textContent = "乖巧遮眼 · 不偷看";
+          bubbleSay.textContent = "隐私守护开启：";
+        } else if (st.includes("PENDING")) {
+          currentMood = "working";
+          card.classList.add("pending");
+          moodBadge.textContent = "整理好啦 · 等你看看";
+          bubbleSay.textContent = "小助手刚才顺手帮你看了看：";
+        } else if (st.includes("APPROVED") || st.includes("VERIFIED")) {
+          currentMood = "happy";
+          card.classList.add("approved");
+          moodBadge.textContent = "搞定啦 · 开心！";
+          bubbleSay.textContent = "已经帮你办好咯：";
         } else {
-          mode = "standby"; label.textContent = "STANDBY · 主动感知中";
+          currentMood = "idle";
+          moodBadge.textContent = "乖巧陪伴中";
+          bubbleSay.textContent = "小助手对你说：";
         }
+        updateAvatarImage();
       };
       ws.onclose = () => setTimeout(connectWS, 1500);
     }

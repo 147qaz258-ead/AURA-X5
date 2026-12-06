@@ -146,24 +146,24 @@ class ProactiveAgentEngine:
         elif (now - self.last_break_prompt) > 2700:
             self.last_break_prompt = now
             action_type = "focus_break"
-            title = "专注休息提醒"
-            summary = "连续工作已超 45 分钟，点击批准可立即锁屏休息，或拒绝继续工作。"
+            title = "忙了好久，歇一分钟吧"
+            summary = "已经连续专注 45 分钟啦~ 点「好的，帮我锁屏」去喝口水，或者「先不用啦」继续忙。"
         elif any(k in win_low for k in ("error", "traceback", "failed", "报错", "异常", "powershell", "terminal", "cmd")):
             action_type = "inspect_error"
-            title = f"终端 / 运行告警"
-            summary = f"检测到终端/异常上下文 [{window_title[:26]}]（变化 {event.diff_ratio*100:.1f}%），点击批准锁定日志快照。"
+            title = "刚刚看到终端有动态，我先记好啦"
+            summary = f"排错小助手已在「{window_title[:20]}」记下日志快照，需要我帮你留存线索吗？"
         elif any(k in win_low for k in ("code", "kicad", "easyeda", "antigravity", "pycharm", "vscode", "bambu")):
             action_type = "hid_ctrl_s"
-            title = f"研发工作区: {window_title[:20]}"
-            summary = f"检测到 {event.diff_ratio*100:.1f}% 内容变更，批准后安全执行保存 (Ctrl+S) 并核验。"
+            title = f"顺手帮你盯紧：{window_title[:18]}"
+            summary = "代码/设计小助手发现你改了不少内容，我先记入今日工作流啦，要顺手帮你按一下保存吗？"
         elif any(k in win_low for k in ("chrome", "edge", "firefox", "pdf", "notion", "obsidian", "文档")):
             action_type = "summarize_page"
-            title = f"阅读感知: {window_title[:20]}"
-            summary = f"检测到页面切换（变化 {event.diff_ratio*100:.1f}%），可点击批准归档摘要或触发 BPU 视觉扫描。"
+            title = f"正在看资料：{window_title[:18]}"
+            summary = "速读小秘书已经把这篇页面记入今日记忆时间线，随时可以翻看哦~"
         else:
             action_type = "notify_only"
-            title = f"桌面上下文: {window_title[:20]}"
-            summary = f"屏幕变化 {event.diff_ratio*100:.1f}% 已捕获（帧指纹 {event.sha256[:8]}），等待桌面端指令。"
+            title = f"记一笔：{window_title[:20]}"
+            summary = "记事管家已经把你刚才的桌面动态记进今日时间线，有事随时叫我~"
 
         dedup_key = f"{action_type}:{window_title[:40].lower()}"
         prev_ts = self._last_event_ts.get(dedup_key)

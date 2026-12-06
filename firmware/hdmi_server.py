@@ -45,10 +45,10 @@ for candidate in CANDIDATE_BPU_MODELS:
 state_dict = {
     "type": "ui_state",
     "connected_pc": False,
-    "proposal_title": "AURA-X5 V3 就绪",
-    "proposal_summary": "等待 PC 主动桌面智能体连接。支持实时桌面缩略图感知、一键安全执行、BPU 加速与隐私防火墙。",
+    "proposal_title": "早安~ 我已经准备好陪你工作啦",
+    "proposal_summary": "我会默默记住你今天在忙的事情，顺手帮你整理报错、保存进度、汇总页面要点，联通多个小助手一起替你分担。",
     "action_type": "standby",
-    "window_title": "Desktop",
+    "window_title": "我的桌面",
     "diff_pct": 0.0,
     "evidence_frame_id": "idle",
     "status_banner": "STANDBY",
@@ -62,6 +62,9 @@ state_dict = {
     "user_present": None,
     "preview_b64": None,
     "history": [],
+    "memory_journal": [
+        {"time": time.strftime("%H:%M"), "agent": "记忆管家", "text": "桌面陪伴已上线，开始记录今日工作流"}
+    ],
     "telemetry": probe_connected_hardware().to_dict(),
 }
 
@@ -86,6 +89,15 @@ def append_history(title: str, status: str) -> None:
     hist = list(state_dict.get("history", []))
     hist.insert(0, f"[{stamp}] {status}: {title[:36]}")
     state_dict["history"] = hist[:4]
+
+
+def append_memory(agent: str, text: str) -> None:
+    stamp = time.strftime("%H:%M")
+    journal = list(state_dict.get("memory_journal", []))
+    if journal and journal[0].get("text") == text:
+        return
+    journal.insert(0, {"time": stamp, "agent": agent, "text": text[:64]})
+    state_dict["memory_journal"] = journal[:8]
 
 
 def start_http_server(port: int = 8080):
@@ -162,6 +174,14 @@ async def ws_handler(websocket):
                 if data.get("preview_b64") or data.get("thumb_b64"):
                     state_dict["preview_b64"] = data.get("preview_b64") or data.get("thumb_b64")
                 state_dict["status_banner"] = "PENDING APPROVAL"
+                agent_map = {
+                    "hid_ctrl_s": "编程助手",
+                    "inspect_error": "排错助手",
+                    "summarize_page": "速读秘书",
+                    "focus_break": "健康管家",
+                }
+                agent_name = agent_map.get(state_dict["action_type"], "记忆管家")
+                append_memory(agent_name, f"{state_dict['window_title'][:18]} · {state_dict['proposal_title'][:28]}")
                 prop = ActionProposal(
                     proposal_id=state_dict["evidence_frame_id"],
                     title=state_dict["proposal_title"],
