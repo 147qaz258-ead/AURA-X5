@@ -1,4 +1,25 @@
 {
+  "transforms": {
+    "swivel_z": 36.2,
+    "chassis_z": 44.2,
+    "chassis_y": -8.0,
+    "slope_deg": 55.0,
+    "bezel_pos": [
+      0.0,
+      -41.03015740044028,
+      117.40837776334783
+    ],
+    "rear_pos": [
+      0.0,
+      64.5,
+      107.53978930125511
+    ],
+    "knob_pos": [
+      62.0,
+      -70.44604605250392,
+      78.18764989134891
+    ]
+  },
   "v4_turntable_base": {
     "watertight": true,
     "volume_cm3": 318.57,
@@ -19,11 +40,11 @@
   },
   "v4_console_body": {
     "watertight": true,
-    "volume_cm3": 189.48,
+    "volume_cm3": 255.85,
     "bounds_mm": [
       186.0,
-      124.0,
-      102.0
+      148.0,
+      131.96
     ]
   },
   "v4_front_bezel": {
