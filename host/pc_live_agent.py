@@ -1,15 +1,23 @@
-"""AURA-X5 PC Host Live Agent: Streams Windows screen preview + proactive proposals to RDK X5 BPU,
-enforces privacy blocklist & 60s dedup cooldown, executes approved whitelisted actions, and verifies result.
+"""AURA-X5 PC Host Live Agent: Auto-discovers RDK X5 on LAN (or uses AURA_RDK_WS/--host),
+streams Windows screen preview + proactive proposals to RDK X5 BPU, enforces privacy blocklist
+& 60s dedup cooldown, executes approved whitelisted actions, and verifies post-action changes.
 """
+import argparse
 import asyncio
 import base64
+import concurrent.futures
 import ctypes
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import socket
+import struct
+import subprocess
 import sys
 import time
+from typing import Optional
 import numpy as np
 from PIL import ImageGrab
 import websockets
@@ -19,7 +27,74 @@ sys.path.insert(0, str(ROOT))
 from host.pc_daemon import FrameEvent, ScreenChangeDetector
 from host.proactive_engine import ProactiveAgentEngine, execute_whitelisted_pc_action
 
-RDK_WS_URL = os.environ.get("AURA_RDK_WS", "ws://192.168.187.219:8765")
+RDK_MAC_ADDR = "cc-c8-37-68-42-66"
+
+
+def _tcp_open(ip: str, port: int = 8765, timeout: float = 0.35) -> bool:
+    try:
+        with socket.create_connection((ip, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def discover_rdk_ws_url(explicit_host: Optional[str] = None, port: int = 8765) -> str:
+    """Resolve RDK X5 WebSocket URL via explicit flag, env var, or Windows SendARP + port probe."""
+    if explicit_host:
+        if explicit_host.startswith("ws://") or explicit_host.startswith("wss://"):
+            return explicit_host
+        return f"ws://{explicit_host}:{port}"
+
+    env_url = os.environ.get("AURA_RDK_WS", "").strip()
+    if env_url:
+        return env_url
+
+    if os.name == "nt":
+        try:
+            iphlpapi = ctypes.WinDLL("iphlpapi")
+            SendARP = iphlpapi.SendARP
+            SendARP.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+            SendARP.restype = ctypes.c_uint32
+
+            def arp_one(ip_str: str):
+                dest = struct.unpack("<I", socket.inet_aton(ip_str))[0]
+                mac = (ctypes.c_ubyte * 6)()
+                mac_len = ctypes.c_uint32(6)
+                if SendARP(dest, 0, ctypes.byref(mac), ctypes.byref(mac_len)) == 0:
+                    return ip_str, "-".join(f"{b:02x}" for b in mac)
+                return None
+
+            res = subprocess.run(["ipconfig"], capture_output=True, text=True, encoding="gbk", errors="replace")
+            prefixes = set()
+            for line in res.stdout.splitlines():
+                if "IPv4" in line and ":" in line:
+                    ip = line.split(":", 1)[1].strip()
+                    if ip.startswith(("192.168.", "10.")):
+                        prefixes.add(".".join(ip.split(".")[:3]))
+
+            found = []
+            for p in sorted(prefixes):
+                with concurrent.futures.ThreadPoolExecutor(max_workers=64) as ex:
+                    for item in ex.map(arp_one, [f"{p}.{i}" for i in range(1, 255)]):
+                        if item:
+                            found.append(item)
+
+            for ip, mac in found:
+                if mac.lower() == RDK_MAC_ADDR and _tcp_open(ip, port, 0.5):
+                    return f"ws://{ip}:{port}"
+            for ip, _ in found:
+                if not ip.endswith((".1", ".231", ".232", ".220")) and _tcp_open(ip, port, 0.3):
+                    return f"ws://{ip}:{port}"
+            for ip, mac in found:
+                if mac.lower() == RDK_MAC_ADDR:
+                    return f"ws://{ip}:{port}"
+        except Exception:
+            pass
+
+    for fallback in ("192.168.128.10", "192.168.27.219", "192.168.187.219"):
+        if _tcp_open(fallback, port, 0.35):
+            return f"ws://{fallback}:{port}"
+    return f"ws://192.168.27.219:{port}"
 
 
 def get_active_window_title() -> str:
@@ -55,7 +130,6 @@ async def send_forced_snapshot(ws, detector: ScreenChangeDetector, engine: Proac
     arr = np.asarray(shot)
     ev = detector.process_frame(arr)
     if ev is None:
-        import hashlib
         ev = FrameEvent(
             frame_id=f"manual-{int(time.time())}",
             timestamp=time.time(),
@@ -81,14 +155,14 @@ async def send_forced_snapshot(ws, detector: ScreenChangeDetector, engine: Proac
     return ev
 
 
-async def main():
+async def run_session(ws_url: str):
     detector = ScreenChangeDetector(diff_threshold=0.02)
     engine = ProactiveAgentEngine()
     last_sent_event = None
     manual_privacy = False
-    print(f"Connecting to AURA-X5 RDK X5 at {RDK_WS_URL}...")
+    print(f"Connecting to AURA-X5 RDK X5 at {ws_url}...")
 
-    async with websockets.connect(RDK_WS_URL, max_size=4 * 1024 * 1024) as ws:
+    async with websockets.connect(ws_url, max_size=4 * 1024 * 1024) as ws:
         print("Connected to RDK X5! Observing Windows desktop changes...")
 
         async def recv_events():
@@ -181,6 +255,20 @@ async def main():
                 await asyncio.sleep(1.2)
         finally:
             recv_task.cancel()
+
+
+async def main():
+    parser = argparse.ArgumentParser(description="AURA-X5 PC Host Live Agent")
+    parser.add_argument("--host", default=None, help="Optional RDK X5 IP or ws:// URL (auto-discovers if omitted)")
+    args = parser.parse_args()
+
+    while True:
+        ws_url = discover_rdk_ws_url(args.host)
+        try:
+            await run_session(ws_url)
+        except Exception as exc:
+            print(f"[RECONNECT] {ws_url} connection interrupted ({type(exc).__name__}: {exc}); retrying in 3s...")
+            await asyncio.sleep(3.0)
 
 
 if __name__ == "__main__":

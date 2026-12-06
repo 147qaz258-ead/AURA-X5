@@ -34,10 +34,10 @@
 - [ ] Post Stage 1 & Stage 2 evidence links in personal Discord challenge thread
 
 ### Stage 3 Hardware & AI Integration Sprint (Nov 27 – Dec 10)
-- [ ] `colcon build` and run `ros2 launch aura_x5_ros aura_x5.launch.py` on live RDK X5; capture `rqt_graph` and `ros2 topic hz` screenshots
+- [x] Install & run `ros2 launch aura_x5_ros aura_x5.launch.py` on live RDK X5; verify all 4 nodes & 12 `/aura/*` topics (`/aura/perception_result`, `/aura/bpu_metrics` `BPU_ONLINE`)
 - [ ] Wire physical EC11 encoder, Kill-Switch button, and DPDT privacy switch (V2 solderless or V1 HAT) and verify GPIO interrupts on RDK X5
-- [ ] Upgrade continuous BPU perception workload (YOLOv8 / PP-OCRv5 / MobileNetV2 on `hbm_runtime`) running concurrently with 60 FPS HDMI UI + sensor telemetry
-- [ ] Run `scripts/benchmark_bpu_concurrent.py --duration 60` on RDK X5 and commit raw JSON + Markdown benchmark table into `docs/BENCHMARKS_AND_SAFETY.md`
+- [x] Upgrade continuous BPU perception workload (`yolo11n_detect_bayese_640x640_nv12` & `mobilenetv2_224x224_nv12` via `hbm_runtime` NV12) running alongside `systemd` `aura-x5-hdmi.service`
+- [x] Run `scripts/benchmark_bpu_concurrent.py --duration 35` on RDK X5 and commit raw JSON + Markdown benchmark table into `docs/BENCHMARKS_AND_SAFETY.md`
 - [ ] Complete all 8 test cases in `verification/physical_test_plan.csv` (changing status from `NOT_RUN` to measured `PASS`/`FAIL` with logs)
 
 ### Stage 3 Packaging & Advocacy Sprint (Dec 11 – Dec 15)

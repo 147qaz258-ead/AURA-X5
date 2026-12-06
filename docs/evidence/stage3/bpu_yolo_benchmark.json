@@ -1,0 +1,22 @@
+{
+  "model_name": "yolo11n_detect_bayese_640x640_nv12",
+  "runtime": "hbm_runtime / Bayes 10-TOPS BPU",
+  "input_shape": [
+    1,
+    3,
+    640,
+    640
+  ],
+  "duration_sec": 35.41,
+  "total_inferences": 1810,
+  "fps": 51.12,
+  "latency_avg_ms": 15.48,
+  "latency_p95_ms": 23.76,
+  "latency_max_ms": 41.08,
+  "concurrent_workload": "UI state render + hardware telemetry poll (20 Hz target)",
+  "concurrent_cycles": 92,
+  "concurrent_hz": 2.6,
+  "cpu_avg_pct": 12.8,
+  "soc_temp_start_c": 51.4,
+  "soc_temp_max_c": 51.8
+}

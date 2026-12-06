@@ -90,10 +90,15 @@ def append_history(title: str, status: str) -> None:
 
 def start_http_server(port: int = 8080):
     handler = partial(SimpleHTTPRequestHandler, directory=str(UI_DIR))
-    srv = ThreadingHTTPServer(("0.0.0.0", port), handler)
-    t = threading.Thread(target=srv.serve_forever, daemon=True)
-    t.start()
-    return srv
+    for candidate_port in (port, 18080, 18081):
+        try:
+            srv = ThreadingHTTPServer(("0.0.0.0", candidate_port), handler)
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            return srv, candidate_port
+        except OSError:
+            continue
+    raise OSError(f"Unable to bind HTTP UI server on ports {port}/18080/18081")
 
 
 async def broadcast_json(obj: dict):
@@ -223,8 +228,8 @@ async def telemetry_loop():
 
 
 async def main():
-    start_http_server(8080)
-    print(f"AURA-X5 V3 HDMI UI: http://0.0.0.0:8080 | WS: ws://0.0.0.0:8765 | BPU={active_model_path}")
+    _, bound_http_port = start_http_server(18080)
+    print(f"AURA-X5 V3 HDMI UI: http://0.0.0.0:{bound_http_port} | WS: ws://0.0.0.0:8765 | BPU={active_model_path}")
     async with websockets.serve(ws_handler, "0.0.0.0", 8765):
         await telemetry_loop()
 

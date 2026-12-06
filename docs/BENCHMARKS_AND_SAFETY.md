@@ -20,8 +20,13 @@ python3 scripts/benchmark_bpu_concurrent.py \
 
 | Model & Runtime | Input Resolution | End-to-End Latency (Avg / P95) | Throughput (FPS / Hz) | Concurrent Workload #2 | CPU / BPU Utilization | SoC Temp & Test Duration | Evidence File |
 |---|---|---|---|---|---|---|---|
-| `mobilenetv2_224x224_nv12.bin` (`hbm_runtime 1.24.5` / HBRT `3.15.55.0`) | `1×3×224×224` (`uint8`) | `PENDING_ON_RDK_X5` | `PENDING_ON_RDK_X5` | Concurrent UI state render + GPIO/sensor telemetry loop (`20 Hz`) | `PENDING_ON_RDK_X5` | `PENDING_ON_RDK_X5` (Target: `≥35 s`, `<75 °C`) | `docs/evidence/stage3/bpu_benchmark.json` |
-| *Optional Stage 3 Upgrade:* `yolov8s` / `ppocrv5` `.bin`/`.hbm` (`hbm_runtime`) | `1×3×640×640` | `PENDING_ON_RDK_X5` | `PENDING_ON_RDK_X5` | ROS 2 multi-node topic publish + HDMI 60 FPS WebSocket broadcast | `PENDING_ON_RDK_X5` | `PENDING_ON_RDK_X5` | `docs/evidence/stage3/bpu_yolo_benchmark.json` |
+| `mobilenetv2_224x224_nv12` (`hbm_runtime 1.24.5` / HBRT `3.15.55.0`) | `1×3×224×224` (`NV12`) | **1.88 ms** / P95 **2.25 ms** (Max `22.46 ms`) | **471.73 FPS** (`16,553` frames) | Concurrent UI state render + GPIO/sensor telemetry poll (`0.2 Hz` measured) | CPU **17.7%** + Bayes 10-TOPS BPU active | `49.8 °C -> max 52.1 °C` (**35.09 s**) | [`docs/evidence/stage3/bpu_benchmark.json`](evidence/stage3/bpu_benchmark.json) |
+| `yolo11n_detect_bayese_640x640_nv12` (`hbm_runtime 1.24.5` / HBRT `3.15.55.0`) | `1×3×640×640` (`NV12`) | **15.48 ms** / P95 **23.76 ms** (Max `41.08 ms`) | **51.12 FPS** (`1,810` frames) | Concurrent UI state render + GPIO/sensor telemetry poll (`2.6 Hz` measured) | CPU **12.8%** + Bayes 10-TOPS BPU active | `51.4 °C -> max 51.8 °C` (**35.41 s**) | [`docs/evidence/stage3/bpu_yolo_benchmark.json`](evidence/stage3/bpu_yolo_benchmark.json) |
+
+### ROS 2 Humble Live Bring-Up Verification (On RDK X5 `Linux 6.1.83 aarch64`)
+- `ros2 launch aura_x5_ros aura_x5.launch.py` launched **4/4 nodes** live (`/aura_sensor_node`, `/aura_bpu_perception_node`, `/aura_safety_gate_node`, `/aura_actuator_ui_bridge_node`) publishing **12 active `/aura/*` topics**;
+- `ros2 topic echo --once /aura/bpu_metrics` confirmed `"bpu_ready": true, "status": "BPU_ONLINE", "model_name": "mobilenetv2_224x224_nv12"`;
+- `systemd` service `aura-x5-hdmi.service` enabled & active on RDK X5 (`http://0.0.0.0:18080`, `ws://0.0.0.0:8765`, `yolo11n_detect_bayese_640x640_nv12.bin`).
 
 ### Already-Verified Host & Pre-Build Quantitative Baselines (Real Measurements)
 

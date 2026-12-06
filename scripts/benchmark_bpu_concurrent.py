@@ -103,8 +103,13 @@ def run_live_benchmark(model_path: Path, duration_sec: float) -> Dict:
     from sensor_hub import probe_connected_hardware  # type: ignore
 
     bpu = RDKX5BPUService(model_path)
-    tensor = np.random.randint(0, 255, size=bpu.input_shape, dtype=np.uint8)
-    tensor = np.ascontiguousarray(tensor)
+    rgb_img = np.random.randint(0, 255, size=(640, 640, 3), dtype=np.uint8)
+    if bpu.is_nv12:
+        from bpu_vision import rgb_to_nv12_tensor  # type: ignore
+        h, w = int(bpu.input_shape[2]), int(bpu.input_shape[3])
+        tensor = rgb_to_nv12_tensor(rgb_img, w, h)
+    else:
+        tensor = np.ascontiguousarray(np.random.randint(0, 255, size=bpu.input_shape, dtype=np.uint8))
 
     stop_ev = threading.Event()
     concurrent_count = [0]
@@ -155,7 +160,7 @@ def run_live_benchmark(model_path: Path, duration_sec: float) -> Dict:
     t_start = time.perf_counter()
     try:
         while (time.perf_counter() - t_start) < duration_sec:
-            res = bpu.infer_chw_uint8(tensor)
+            res = bpu._run_tensor(tensor)
             latencies.append(res.latency_ms)
     finally:
         stop_ev.set()

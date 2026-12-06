@@ -32,12 +32,18 @@ VALID_PHYSICAL_APPROVAL_SOURCES = frozenset({
 
 def resolve_firmware_path() -> Optional[Path]:
     """Locate aura_x5/firmware in either the source workspace or /opt/aura_x5."""
+    import os
     here = Path(__file__).resolve()
-    candidates = [
-        here.parents[4] / "firmware",  # aura_x5/ros2_ws/src/aura_x5_ros/aura_x5_ros/contracts.py
-        Path("/opt/aura_x5"),
+    candidates = []
+    env_root = os.environ.get("AURA_X5_ROOT", "").strip()
+    if env_root:
+        candidates.append(Path(env_root) / "firmware")
+    if len(here.parents) > 4:
+        candidates.append(here.parents[4] / "firmware")
+    candidates.extend([
         Path("/opt/aura_x5/firmware"),
-    ]
+        Path("/opt/aura_x5"),
+    ])
     for path in candidates:
         if (path / "agent_core.py").exists():
             return path

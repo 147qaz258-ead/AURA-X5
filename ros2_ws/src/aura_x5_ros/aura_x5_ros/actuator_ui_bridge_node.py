@@ -78,9 +78,16 @@ class AuraActuatorUIBridgeNode(Node):
             self.get_logger().warn(f"ui_web directory not found at {ui_dir}; HTTP UI disabled.")
             return
         handler = partial(SimpleHTTPRequestHandler, directory=str(ui_dir))
-        self._http_srv = ThreadingHTTPServer(("0.0.0.0", self.http_port), handler)
-        threading.Thread(target=self._http_srv.serve_forever, daemon=True).start()
-        self.get_logger().info(f"HDMI 60 FPS Web UI served at http://127.0.0.1:{self.http_port}")
+        for p in (self.http_port, 18080, 18081):
+            try:
+                self._http_srv = ThreadingHTTPServer(("0.0.0.0", p), handler)
+                threading.Thread(target=self._http_srv.serve_forever, daemon=True).start()
+                self.http_port = p
+                self.get_logger().info(f"HDMI 60 FPS Web UI served at http://127.0.0.1:{p}")
+                return
+            except OSError:
+                continue
+        self.get_logger().warn("All HTTP UI candidate ports busy; HTTP UI disabled.")
 
     def _start_ws_thread(self):
         def _runner():

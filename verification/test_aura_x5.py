@@ -234,6 +234,28 @@ class TestAuraX5System(unittest.TestCase):
         for rel in required:
             self.assertTrue((ROOT / rel).exists(), f"Missing challenge deliverable: {rel}")
 
+    def test_rdk_perception_service_strict_bpu_and_tiling(self):
+        svc_root = ROOT / "services" / "rdk-perception"
+        sys.path.insert(0, str(svc_root))
+        from app.bpu_engine import plan_tiles
+        from app.main import PerceptionServiceCore, handle_frame_request
+        import hashlib
+        import io
+        from PIL import Image
+
+        tiles = plan_tiles(2560, 1440, tile_size=640, stride=512)
+        self.assertGreaterEqual(len(tiles), 12)
+        buf = io.BytesIO()
+        Image.new("RGB", (320, 240), (20, 40, 80)).save(buf, format="JPEG")
+        jpg = buf.getvalue()
+        core = PerceptionServiceCore(model_path=Path("/nonexistent/model.bin"))
+        code422, _ = handle_frame_request(core, jpg, "f-422", "0" * 64)
+        self.assertEqual(code422, 422)
+        sha = hashlib.sha256(jpg).hexdigest()
+        code503, body503 = handle_frame_request(core, jpg, "f-503", sha)
+        self.assertEqual(code503, 503)
+        self.assertEqual(body503["error_code"], "BPU_UNAVAILABLE")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
