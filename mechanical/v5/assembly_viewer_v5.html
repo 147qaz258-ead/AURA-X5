@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>canvas { touch-action: none; display: block; }</style>
+</head>
+<style>:root{--foreground:#f1f5f9;--muted-foreground:#94a3b8;--card:#10182c;--card-border:rgba(125,211,252,.25);--border:rgba(148,163,184,.3);--content:#080d1a;--background:#080d1a;--primary:#38bdf8;--secondary:#1e293b;--secondary-foreground:#f8fafc;}body{background:#080d1a!important;padding:12px 16px!important;}</style><body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0">
+  <div class="py-1.5 space-y-2">
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)] text-xs">
+      <div class="flex flex-wrap items-center gap-3">
+        <label class="text-[var(--muted-foreground)] flex items-center gap-1.5">
+          <span>底座转角</span>
+          <input id="yawSlider" type="range" min="30" max="150" value="90" class="w-16 accent-[var(--primary)]" />
+          <span id="yawVal" class="font-mono tabular-nums text-[var(--foreground)] w-7">90°</span>
+        </label>
+        <label class="text-[var(--muted-foreground)] flex items-center gap-1.5">
+          <span>后盖开门</span>
+          <input id="doorSlider" type="range" min="0" max="115" value="25" class="w-16 accent-[var(--primary)]" />
+          <span id="doorVal" class="font-mono tabular-nums text-[var(--foreground)] w-7">25°</span>
+        </label>
+        <label class="text-[var(--muted-foreground)] flex items-center gap-1.5">
+          <span>爆炸拆解</span>
+          <input id="expSlider" type="range" min="0" max="100" value="0" class="w-16 accent-[var(--primary)]" />
+          <span id="expVal" class="font-mono tabular-nums text-[var(--foreground)] w-7">0%</span>
+        </label>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button id="btnAuto" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)]">自动转头: 关</button>
+        <button id="btnXray" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)]">透视内部</button>
+        <button id="btnRear" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)]">看后门/开口</button>
+      </div>
+    </div>
+
+    <div class="relative rounded-lg overflow-hidden border border-[var(--card-border)] bg-[var(--content)]">
+      <canvas id="glCanvas" width="760" height="334" class="w-full h-[334px] cursor-grab active:cursor-grabbing"></canvas>
+      <div class="absolute left-2.5 bottom-2 text-xs text-[var(--muted-foreground)] pointer-events-none">
+        左键旋转 · 滚轮缩放 · 左壁大开口+外绕回穿线 · 右壁地瓜派全口外露 · 后盖合页磁吸开门
+      </div>
+      <div id="partLegend" class="absolute right-2.5 top-2 flex flex-col gap-1 text-xs pointer-events-none"></div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("glCanvas");
+    const gl = canvas.getContext("webgl", { antialias: true, alpha: true });
+
+    const yawSlider = document.getElementById("yawSlider");
+    const yawVal = document.getElementById("yawVal");
+    const doorSlider = document.getElementById("doorSlider");
+    const doorVal = document.getElementById("doorVal");
+    const expSlider = document.getElementById("expSlider");
+    const expVal = document.getElementById("expVal");
+    const btnAuto = document.getElementById("btnAuto");
+    const btnXray = document.getElementById("btnXray");
+    const btnRear = document.getElementById("btnRear");
+
+    let autoSwivel = false, xrayMode = false, rearView = false;
+    let camYaw = -0.68, camPitch = 0.40, camDist = 395;
+    let dragging = false, lastX = 0, lastY = 0;
+
+    const vsSrc = `
+      attribute vec3 aPos; attribute vec3 aNorm;
+      uniform mat4 uMVP; uniform mat4 uModel;
+      varying vec3 vNorm; varying vec3 vPos;
+      void main() {
+        vec4 wp = uModel * vec4(aPos, 1.0);
+        vPos = wp.xyz;
+        vNorm = normalize((uModel * vec4(aNorm, 0.0)).xyz);
+        gl_Position = uMVP * wp;
+      }
+    `;
+    const fsSrc = `
+      precision mediump float;
+      uniform vec4 uColor; uniform vec3 uCamPos;
+      varying vec3 vNorm; varying vec3 vPos;
+      void main() {
+        vec3 n = normalize(vNorm);
+        vec3 v = normalize(uCamPos - vPos);
+        if (dot(n, v) < 0.0) n = -n;
+        vec3 l1 = normalize(vec3(0.45, -0.7, 0.85));
+        vec3 l2 = normalize(vec3(-0.6, 0.5, 0.35));
+        float d1 = max(dot(n, l1), 0.0);
+        float d2 = max(dot(n, l2), 0.0) * 0.45;
+        vec3 h = normalize(l1 + v);
+        float spec = pow(max(dot(n, h), 0.0), 28.0) * 0.24;
+        vec3 rgb = uColor.rgb * (0.28 + 0.68 * d1 + d2) + vec3(spec);
+        gl_FragColor = vec4(rgb, uColor.a);
+      }
+    `;
+    function compile(t, s) { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); return sh; }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+
+    const aPos = gl.getAttribLocation(prog, "aPos"), aNorm = gl.getAttribLocation(prog, "aNorm");
+    const uMVP = gl.getUniformLocation(prog, "uMVP"), uModel = gl.getUniformLocation(prog, "uModel");
+    const uColor = gl.getUniformLocation(prog, "uColor"), uCamPos = gl.getUniformLocation(prog, "uCamPos");
+
+    function matIdent() { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]); }
+    function matMul(a, b) {
+      const o = new Float32Array(16);
+      for (let c=0;c<4;c++) for (let r=0;r<4;r++) o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];
+      return o;
+    }
+    function matTrans(x,y,z) { const m=matIdent(); m[12]=x; m[13]=y; m[14]=z; return m; }
+    function matRotX(r) { const c=Math.cos(r),s=Math.sin(r); return new Float32Array([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]); }
+    function matRotZ(r) { const c=Math.cos(r),s=Math.sin(r); return new Float32Array([c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1]); }
+    function matPersp(fov, aspect, near, far) {
+      const f=1/Math.tan(fov/2), nf=1/(near-far);
+      return new Float32Array([f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0]);
+    }
+    function matLookAt(eye, center, up) {
+      let zx=eye[0]-center[0], zy=eye[1]-center[1], zz=eye[2]-center[2];
+      let zl=Math.hypot(zx,zy,zz); zx/=zl; zy/=zl; zz/=zl;
+      let xx=up[1]*zz-up[2]*zy, xy=up[2]*zx-up[0]*zz, xz=up[0]*zy-up[1]*zx;
+      let xl=Math.hypot(xx,xy,xz); xx/=xl; xy/=xl; xz/=xl;
+      let yx=zy*xz-zz*xy, yy=zz*xx-zx*xz, yz=zx*xy-zy*xx;
+      return new Float32Array([xx,yx,zx,0, xy,yy,zy,0, xz,yz,zz,0, -(xx*eye[0]+xy*eye[1]+xz*eye[2]), -(yx*eye[0]+yy*eye[1]+yz*eye[2]), -(zx*eye[0]+zy*eye[1]+zz*eye[2]), 1]);
+    }
+
+    function createMeshBuilder() {
+      const pos = [], norm = [];
+      function pushTri(a,b,c) {
+        const ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2], vx=c[0]-a[0],vy=c[1]-a[1],vz=c[2]-a[2];
+        let nx=uy*vz-uz*vy, ny=uz*vx-ux*vz, nz=ux*vy-uy*vx;
+        const nl=Math.hypot(nx,ny,nz)||1; nx/=nl; ny/=nl; nz/=nl;
+        pos.push(...a,...b,...c); norm.push(nx,ny,nz,nx,ny,nz,nx,ny,nz);
+      }
+      function pushQuad(a,b,c,d){ pushTri(a,b,c); pushTri(a,c,d); }
+      function addBox(cx,cy,cz,w,d,h) {
+        const x0=cx-w/2,x1=cx+w/2,y0=cy-d/2,y1=cy+d/2,z0=cz-h/2,z1=cz+h/2;
+        pushQuad([x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]);
+        pushQuad([x0,y1,z0],[x1,y1,z0],[x1,y0,z0],[x0,y0,z0]);
+        pushQuad([x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1]);
+        pushQuad([x1,y1,z0],[x0,y1,z0],[x0,y1,z1],[x1,y1,z1]);
+        pushQuad([x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]);
+        pushQuad([x0,y1,z0],[x0,y0,z0],[x0,y0,z1],[x0,y1,z1]);
+      }
+      function addCylinder(cx,cy,z0,z1,r,segs=36) {
+        for (let i=0;i<segs;i++) {
+          const a0=(i/segs)*Math.PI*2, a1=((i+1)/segs)*Math.PI*2;
+          const x0=cx+r*Math.cos(a0), y0=cy+r*Math.sin(a0), x1=cx+r*Math.cos(a1), y1=cy+r*Math.sin(a1);
+          pushQuad([x0,y0,z0],[x1,y1,z0],[x1,y1,z1],[x0,y0,z1]);
+          pushTri([cx,cy,z1],[x0,y0,z1],[x1,y1,z1]); pushTri([cx,cy,z0],[x1,y1,z0],[x0,y0,z0]);
+        }
+      }
+      function build() {
+        const pBuf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,pBuf); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(pos),gl.STATIC_DRAW);
+        const nBuf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,nBuf); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(norm),gl.STATIC_DRAW);
+        return { pBuf, nBuf, count: pos.length/3 };
+      }
+      return { addBox, addCylinder, build };
+    }
+
+    function buildParts() {
+      // 1. V5 Turntable Base (D160x38mm) + MG996R Servo
+      const bBase = createMeshBuilder();
+      bBase.addCylinder(0,0,0,36,80,48); bBase.addCylinder(0,0,36,38,55,36); bBase.addCylinder(0,0,36,38,80,48);
+      const bServo = createMeshBuilder();
+      bServo.addBox(-10,0,26,40.7,19.7,38); bServo.addBox(-10,0,34,54,19.7,2.5); bServo.addCylinder(0,0,44,49,3,18);
+      const bSwivel = createMeshBuilder();
+      bSwivel.addCylinder(0,0,2.8,8.0,68,44); bSwivel.addCylinder(0,0,0.2,2.8,15,24);
+
+      // 2. V5 Console Body (200x152x134mm) with VISIBLE LEFT/RIGHT generous cutouts!
+      const bBody = createMeshBuilder();
+      // Floor & Roof & Rear Frame
+      bBody.addBox(0, 0, 1.5, 200, 152, 3.0);
+      bBody.addBox(0, 41.3, 132.5, 200, 69.4, 3.0);
+      bBody.addBox(-91.5, 74.5, 67, 17, 3.0, 134);
+      bBody.addBox( 91.5, 74.5, 67, 17, 3.0, 134);
+      bBody.addBox(0, 74.5, 11, 166, 3.0, 22);
+      bBody.addBox(0, 74.5, 124, 166, 3.0, 20);
+      // Left Wall (X = -98.5) split around 68x42 screen port bay & 38x30 re-entry portal
+      bBody.addBox(-98.5, -67, 16, 3.0, 18, 32);
+      bBody.addBox(-98.5, -24, 25, 3.0, 68, 50); // below screen bay
+      bBody.addBox(-98.5, 37,  7,  3.0, 38, 14); // below re-entry portal
+      bBody.addBox(-98.5, 37,  90, 3.0, 38, 86); // above re-entry portal
+      bBody.addBox(-98.5, 66,  67, 3.0, 20, 134);
+      // Right Wall (X = +98.5) split around RDK X5 60x24 USB/RJ45 bay & 38x20 Type-C bay
+      bBody.addBox(98.5, 24,  4.5, 3.0, 60, 9);   // below USB bay
+      bBody.addBox(98.5, 24,  84,  3.0, 60, 100); // above USB bay
+      bBody.addBox(98.5, -32, 5.0, 3.0, 38, 10);  // below Type-C bay
+      bBody.addBox(98.5, -32, 62,  3.0, 38, 64);  // above Type-C bay
+      bBody.addBox(98.5, 65,  67,  3.0, 22, 134);
+      // Rear bottom hinge knuckles on chassis
+      bBody.addBox(-59, 78, 22, 17, 7, 9);
+      bBody.addBox( 59, 78, 22, 17, 7, 9);
+
+      // 3. Internal Real Hardware + Standoffs (RDK X5 right bay, Arduino Uno left-rear bay, M3 grid)
+      const bRdk = createMeshBuilder();
+      bRdk.addBox(52, 24, 13, 85, 56, 3.5);       // RDK X5 PCB on M2.5 standoffs
+      bRdk.addBox(52, 24, 20, 38, 38, 10);        // RDK X5 Heatsink
+      bRdk.addBox(92, 24, 18, 14, 50, 12);        // 4x USB-A + RJ45 block facing RIGHT opening
+      for (const sx of [-29,29]) for (const sy of [-24.5,24.5]) bRdk.addCylinder(52+sx, 24+sy, 3, 11, 3.5, 14);
+
+      const bUno = createMeshBuilder();
+      bUno.addBox(-52, 33, 13, 68.6, 53.3, 3.5);  // Arduino Uno + Gravity Shield
+      bUno.addBox(-52, 33, 21, 56, 46, 10);       // Gravity IO Expansion Shield headers
+      for (const [dx,dy] of [[14,2.5],[15.3,50.8],[66.1,7.6],[66.1,35.6]]) bUno.addCylinder(-86+dx, 6+dy, 3, 11, 3.6, 14);
+
+      // 4. External-to-Internal HDMI/USB Cable Loop on LEFT side (showing real bend radius!)
+      const bCable = createMeshBuilder();
+      bCable.addBox(-108, -24, 72, 22, 14, 10);   // Straight HDMI plug entering screen left port
+      bCable.addBox(-118,  6,  52,  6, 66,  6);   // Relaxed external loop
+      bCable.addBox(-106,  37, 29, 26, 10,  8);   // Passing cleanly back through 38x30 re-entry portal
+
+      // 5. Front Bezel (200x144x4.5) - NO fake knob! Only 7" viewport + SEN0202 + Red/Blue buttons
+      const bBezel = createMeshBuilder();
+      bBezel.addBox(-89, 0, 2.25, 22, 144, 4.5);
+      bBezel.addBox( 89, 0, 2.25, 22, 144, 4.5);
+      bBezel.addBox(0, 66.5, 2.25, 156, 11, 4.5);
+      bBezel.addBox(0, -48.5, 2.25, 156, 47, 4.5);
+
+      const bScreen = createMeshBuilder();
+      bScreen.addBox(0, 18, -2.5, 165, 100, 5.0);
+      const bGlow = createMeshBuilder();
+      bGlow.addBox(0, 18, 0.8, 152, 84, 0.8);
+
+      const bRedBtn = createMeshBuilder(); bRedBtn.addCylinder(-62, -49, 4.5, 11.5, 6.0, 20);
+      const bBlueBtn = createMeshBuilder(); bBlueBtn.addCylinder(62, -49, 4.5, 11.5, 6.0, 20);
+      const bGesture = createMeshBuilder(); bGesture.addBox(0, -49, 3.5, 42, 26, 4.0);
+
+      // 6. Hinged Magnetic Rear Door (pivots cleanly around local Y=0 bottom hinge axis!)
+      const bDoor = createMeshBuilder();
+      // Local origin = bottom hinge axis (0, 0, 0), door extends UP along +Z from z=0..104
+      bDoor.addBox(0, 0, 52, 176, 3.2, 104);
+      bDoor.addBox(-41, 0, 0, 16, 7, 9); // inner hinge knuckles
+      bDoor.addBox( 41, 0, 0, 16, 7, 9);
+      bDoor.addCylinder(-55, -2.2, 96, 99, 3.1, 16); // top dual magnets
+      bDoor.addCylinder( 55, -2.2, 96, 99, 3.1, 16);
+
+      return {
+        base:    { mesh: bBase.build(),    color: [0.15, 0.21, 0.31, 1.0], label: "底座转盘 (D160mm)" },
+        servo:   { mesh: bServo.build(),   color: [0.12, 0.44, 0.82, 1.0], label: "MG996R 舵机" },
+        swivel:  { mesh: bSwivel.build(),  color: [0.22, 0.60, 0.88, 1.0], label: "25T 耦合盘" },
+        body:    { mesh: bBody.build(),    color: [0.20, 0.26, 0.36, 1.0], label: "V5 开口机身 (200mm)" },
+        rdk:     { mesh: bRdk.build(),     color: [0.14, 0.66, 0.42, 1.0], label: "地瓜派 RDK X5 (右口)" },
+        uno:     { mesh: bUno.build(),     color: [0.10, 0.56, 0.64, 1.0], label: "Arduino + 扩展板" },
+        cable:   { mesh: bCable.build(),   color: [0.95, 0.62, 0.14, 1.0], label: "左侧 HDMI 外绕回穿" },
+        bezel:   { mesh: bBezel.build(),   color: [0.28, 0.35, 0.46, 1.0], label: "前面板 (去假旋钮)" },
+        screen:  { mesh: bScreen.build(),  color: [0.06, 0.28, 0.56, 1.0], label: "Eleduino 7.0\" 屏" },
+        glow:    { mesh: bGlow.build(),    color: [0.22, 0.74, 0.97, 1.0], label: "" },
+        redBtn:  { mesh: bRedBtn.build(),  color: [0.90, 0.24, 0.26, 1.0], label: "红键(隐私) / 蓝键(确认)" },
+        blueBtn: { mesh: bBlueBtn.build(), color: [0.18, 0.54, 0.96, 1.0], label: "" },
+        gesture: { mesh: bGesture.build(), color: [0.58, 0.36, 0.90, 1.0], label: "SEN0202 3D手势窗" },
+        door:    { mesh: bDoor.build(),    color: [0.24, 0.34, 0.48, 1.0], label: "合页磁吸免拆后门" },
+      };
+    }
+
+    const parts = buildParts();
+    const legendEl = document.getElementById("partLegend");
+    Object.values(parts).forEach((p) => {
+      if (!p.label) return;
+      const row = document.createElement("div");
+      row.className = "flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-[var(--background)]/75 border border-[var(--border)]";
+      row.innerHTML = `<span class="w-2 h-2 rounded-full inline-block" style="background:rgb(${p.color.slice(0,3).map(v=>Math.round(v*255)).join(',')})"></span><span>${p.label}</span>`;
+      legendEl.appendChild(row);
+    });
+
+    let viewProj = matIdent();
+    function drawPart(mesh, modelMat, colorOverride) {
+      gl.uniformMatrix4fv(uMVP, false, matMul(viewProj, modelMat));
+      gl.uniformMatrix4fv(uModel, false, modelMat);
+      gl.uniform4fv(uColor, colorOverride);
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.pBuf);
+      gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+      gl.enableVertexAttribArray(aPos);
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.nBuf);
+      gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 0, 0);
+      gl.enableVertexAttribArray(aNorm);
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    }
+
+    function render(nowMs) {
+      if (autoSwivel) yawSlider.value = Math.round(90 + Math.sin(nowMs * 0.0014) * 35);
+      const yawDeg = Number(yawSlider.value);
+      const doorDeg = Number(doorSlider.value);
+      const exp = Number(expSlider.value) / 100.0;
+      yawVal.textContent = `${yawDeg}°`;
+      doorVal.textContent = `${doorDeg}°`;
+      expVal.textContent = `${Math.round(exp * 100)}%`;
+
+      const target = [0, -6, 98];
+      const cx = target[0] + camDist * Math.cos(camPitch) * Math.sin(camYaw);
+      const cy = target[1] - camDist * Math.cos(camPitch) * Math.cos(camYaw);
+      const cz = target[2] + camDist * Math.sin(camPitch);
+
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+      viewProj = matMul(matPersp(0.68, canvas.width / canvas.height, 5.0, 2000.0), matLookAt([cx, cy, cz], target, [0, 0, 1]));
+      gl.uniform3fv(uCamPos, new Float32Array([cx, cy, cz]));
+
+      const rotZ = matRotZ((yawDeg - 90) * Math.PI / 180.0);
+      drawPart(parts.base.mesh, matTrans(0, 0, -exp * 26), parts.base.color);
+      drawPart(parts.servo.mesh, matTrans(0, 0, -exp * 6), parts.servo.color);
+      drawPart(parts.swivel.mesh, matMul(rotZ, matTrans(0, 0, 36.2 + exp * 26)), parts.swivel.color);
+
+      const mBody = matMul(rotZ, matTrans(0, -8.0, 44.2 + exp * 48));
+      drawPart(parts.rdk.mesh, mBody, parts.rdk.color);
+      drawPart(parts.uno.mesh, mBody, parts.uno.color);
+      drawPart(parts.cable.mesh, mBody, parts.cable.color);
+
+      const slopeRad = 55.0 * Math.PI / 180.0, ny = -Math.sin(slopeRad), nz = Math.cos(slopeRad), bo = exp * 64.0;
+      const mBezel = matMul(rotZ, matMul(matTrans(0, -43.03 + ny * bo, 119.41 + exp * 48 + nz * bo), matRotX(slopeRad)));
+      const mScreen = matMul(rotZ, matMul(matTrans(0, -43.03 + ny * bo * 0.45, 119.41 + exp * 48 + nz * bo * 0.45), matRotX(slopeRad)));
+
+      drawPart(parts.screen.mesh, mScreen, parts.screen.color);
+      drawPart(parts.glow.mesh, mScreen, parts.glow.color);
+      drawPart(parts.redBtn.mesh, mBezel, parts.redBtn.color);
+      drawPart(parts.blueBtn.mesh, mBezel, parts.blueBtn.color);
+      drawPart(parts.gesture.mesh, mBezel, parts.gesture.color);
+
+      // Hinged rear door rotates outward (-doorDeg around X at hinge pivot Y=+70, Z=66.2)
+      const doorRad = -doorDeg * Math.PI / 180.0;
+      const mDoor = matMul(rotZ, matMul(matTrans(0, 70.0 + exp * 34, 66.2 + exp * 48), matRotX(doorRad)));
+
+      if (xrayMode) {
+        gl.depthMask(false);
+        drawPart(parts.bezel.mesh, mBezel, [parts.bezel.color[0], parts.bezel.color[1], parts.bezel.color[2], 0.35]);
+        drawPart(parts.body.mesh, mBody, [parts.body.color[0], parts.body.color[1], parts.body.color[2], 0.28]);
+        drawPart(parts.door.mesh, mDoor, [parts.door.color[0], parts.door.color[1], parts.door.color[2], 0.42]);
+        gl.depthMask(true);
+      } else {
+        drawPart(parts.bezel.mesh, mBezel, parts.bezel.color);
+        drawPart(parts.body.mesh, mBody, parts.body.color);
+        drawPart(parts.door.mesh, mDoor, parts.door.color);
+      }
+      requestAnimationFrame(render);
+    }
+    requestAnimationFrame(render);
+
+    canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener("pointerup", () => { dragging = false; });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      camYaw -= (e.clientX - lastX) * 0.008;
+      camPitch = Math.max(-1.2, Math.min(1.35, camPitch + (e.clientY - lastY) * 0.008));
+      lastX = e.clientX; lastY = e.clientY;
+    });
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      camDist = Math.max(190, Math.min(640, camDist + e.deltaY * 0.25));
+    }, { passive: false });
+
+    yawSlider.addEventListener("input", () => { autoSwivel = false; btnAuto.textContent = "自动转头: 关"; });
+    btnAuto.addEventListener("click", () => { autoSwivel = !autoSwivel; btnAuto.textContent = `自动转头: ${autoSwivel ? "开" : "关"}`; });
+    btnXray.addEventListener("click", () => { xrayMode = !xrayMode; btnXray.textContent = xrayMode ? "关闭透视" : "透视内部"; });
+    btnRear.addEventListener("click", () => {
+      rearView = !rearView;
+      camYaw = rearView ? 2.45 : -0.68;
+      camPitch = 0.36;
+      doorSlider.value = rearView ? 95 : 20;
+      btnRear.textContent = rearView ? "切回正面" : "看后门/开口";
+    });
+  </script>
+</body>
+</html>

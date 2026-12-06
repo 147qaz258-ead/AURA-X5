@@ -289,6 +289,19 @@ class TestAuraX5System(unittest.TestCase):
         ctrl.face_user()
         self.assertEqual(sent, ["ANGLE:30\n", "NOD\n", "PRIVACY\n", "HOME\n"])
 
+    def test_v5_serviceable_console_stls_watertight(self):
+        fit_v5 = ROOT / "mechanical" / "v5" / "fit_check_v5.json"
+        self.assertTrue(fit_v5.exists(), "Missing V5 serviceable CAD fit_check_v5.json")
+        data = json.loads(fit_v5.read_text(encoding="utf-8"))
+        for part_name in (
+            "v5_turntable_base",
+            "v5_swivel_adapter",
+            "v5_console_body",
+            "v5_front_bezel",
+            "v5_rear_door",
+        ):
+            self.assertTrue(data[part_name]["watertight"], f"{part_name} is not watertight")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
