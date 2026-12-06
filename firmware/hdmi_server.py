@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "firmware"))
 from agent_core import ActionProposal, SafetyGatedAgentCore
 from bpu_vision import BPUUnavailableError, RDKX5BPUService
 from sensor_hub import probe_connected_hardware
+from turntable_controller import TurntableController
 
 UI_DIR = ROOT / "ui_web"
 CANDIDATE_BPU_MODELS = (
@@ -30,6 +31,7 @@ CANDIDATE_BPU_MODELS = (
 )
 CLIENTS = set()
 core = SafetyGatedAgentCore()
+turntable = TurntableController()
 
 bpu = None
 active_model_path = None
@@ -65,6 +67,8 @@ state_dict = {
     "memory_journal": [
         {"time": time.strftime("%H:%M"), "agent": "记忆管家", "text": "桌面陪伴已上线，开始记录今日工作流"}
     ],
+    "turntable_connected": turntable.is_connected,
+    "turntable_angle": turntable.target_angle,
     "telemetry": probe_connected_hardware().to_dict(),
 }
 
@@ -153,6 +157,12 @@ async def ws_handler(websocket):
                 if state_dict["privacy_shield"]:
                     state_dict["preview_b64"] = None
                     state_dict["status_banner"] = "PRIVACY SHIELD"
+                    turntable.turn_away_privacy()
+                else:
+                    if turntable.target_angle == 145:
+                        turntable.face_user()
+                state_dict["turntable_angle"] = turntable.target_angle
+                state_dict["turntable_connected"] = turntable.is_connected
                 await broadcast_state()
 
             elif mtype == "proactive_proposal":
@@ -190,6 +200,8 @@ async def ws_handler(websocket):
                     evidence_frame_id=state_dict["evidence_frame_id"],
                 )
                 core.submit_proposal(prop)
+                turntable.nod_notice()
+                state_dict["turntable_angle"] = turntable.target_angle
                 await broadcast_state()
 
             elif mtype == "post_action_result":
@@ -229,6 +241,20 @@ async def ws_handler(websocket):
                     state_dict["bpu_ms"] = res.latency_ms
                     state_dict["bpu_fps"] = round(1000.0 / max(res.latency_ms, 0.1), 1)
                     state_dict["status_banner"] = f"BPU SCAN {res.latency_ms}ms"
+                    await broadcast_state()
+                elif cmd in ("turntable_left", "turntable_right", "turntable_center", "turntable_nod", "turntable_privacy"):
+                    if cmd == "turntable_left":
+                        turntable.look_left()
+                    elif cmd == "turntable_right":
+                        turntable.look_right()
+                    elif cmd == "turntable_center":
+                        turntable.face_user()
+                    elif cmd == "turntable_nod":
+                        turntable.nod_notice()
+                    elif cmd == "turntable_privacy":
+                        turntable.turn_away_privacy()
+                    state_dict["turntable_angle"] = turntable.target_angle
+                    state_dict["turntable_connected"] = turntable.is_connected
                     await broadcast_state()
                 else:
                     await broadcast_json({"type": "host_command", "command": cmd})

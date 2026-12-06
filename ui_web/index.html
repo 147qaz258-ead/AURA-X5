@@ -378,6 +378,7 @@
           <button class="tab-btn active" id="tabBtnReport" onclick="switchTab('report')">贴心汇报</button>
           <button class="tab-btn" id="tabBtnMemory" onclick="switchTab('memory')">今日记忆</button>
           <button class="tab-btn" id="tabBtnScreen" onclick="switchTab('screen')">桌面画面</button>
+          <button class="tab-btn" id="tabBtnMotor" onclick="switchTab('motor')">底座转向</button>
         </div>
         <div class="win-badge" id="winBadge">在忙：我的桌面</div>
       </div>
@@ -402,6 +403,22 @@
         <div class="preview-panel">
           <img id="pcPreview" alt="桌面同步缩略图" />
           <div class="preview-tip" id="previewEmpty">电脑端上线后，这里会轻轻同步你正在忙的画面缩略图~</div>
+        </div>
+      </div>
+
+      <div class="tab-page" id="pageMotor">
+        <div class="bubble-card" style="gap: 10px;">
+          <div class="bubble-say" id="motorStatus">电动转盘云台（MG996R 缓动控制）：检测连接中…</div>
+          <div class="bubble-body" style="font-size:12.5px;">
+            连接 Arduino + 扩展板后，小助手会在主动汇报时轻轻摇晃，进入隐私避嫌时自动侧身转身（安全限位 30°~150° 防拉断线缆）。
+          </div>
+          <div class="quick-bar" style="grid-template-columns: repeat(5, 1fr);">
+            <button class="btn-quick" onclick="sendCommand('turntable_left')">向左转头</button>
+            <button class="btn-quick" onclick="sendCommand('turntable_center')">回正 90°</button>
+            <button class="btn-quick" onclick="sendCommand('turntable_right')">向右转头</button>
+            <button class="btn-quick" onclick="sendCommand('turntable_nod')">开心摇晃</button>
+            <button class="btn-quick" onclick="sendCommand('turntable_privacy')">侧身避嫌</button>
+          </div>
         </div>
       </div>
 
@@ -552,9 +569,11 @@
       document.getElementById("tabBtnReport").classList.toggle("active", tab === "report");
       document.getElementById("tabBtnMemory").classList.toggle("active", tab === "memory");
       document.getElementById("tabBtnScreen").classList.toggle("active", tab === "screen");
+      document.getElementById("tabBtnMotor").classList.toggle("active", tab === "motor");
       document.getElementById("pageReport").classList.toggle("active", tab === "report");
       document.getElementById("pageMemory").classList.toggle("active", tab === "memory");
       document.getElementById("pageScreen").classList.toggle("active", tab === "screen");
+      document.getElementById("pageMotor").classList.toggle("active", tab === "motor");
     }
 
     function connectWS() {
@@ -604,6 +623,14 @@
         if (typeof data.bpu_ms === "number") {
           pillBpu.textContent = `感知 ${data.bpu_fps || "--"} 帧/秒`;
           tBpu.textContent = `本地视觉 · ${data.bpu_ms} 毫秒`;
+        }
+
+        const motorEl = document.getElementById("motorStatus");
+        if (motorEl) {
+          const deg = typeof data.turntable_angle === "number" ? data.turntable_angle : 90;
+          motorEl.textContent = data.turntable_connected
+            ? `电动转盘云台在线 · 当前朝向 ${deg}°`
+            : `电动转盘待接入 Arduino 串口 · 目标朝向 ${deg}°`;
         }
 
         if (Array.isArray(data.memory_journal) && data.memory_journal.length > 0) {

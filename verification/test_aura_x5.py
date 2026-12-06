@@ -256,6 +256,39 @@ class TestAuraX5System(unittest.TestCase):
         self.assertEqual(code503, 503)
         self.assertEqual(body503["error_code"], "BPU_UNAVAILABLE")
 
+    def test_v4_turntable_stls_watertight(self):
+        fit_v4 = ROOT / "mechanical" / "v4" / "fit_check_v4.json"
+        self.assertTrue(fit_v4.exists(), "Missing V4 turntable fit_check_v4.json")
+        data = json.loads(fit_v4.read_text(encoding="utf-8"))
+        for part_name in (
+            "v4_turntable_base",
+            "v4_swivel_adapter",
+            "v4_console_body",
+            "v4_front_bezel",
+            "v4_rear_service_cover",
+            "v4_encoder_knob",
+        ):
+            self.assertTrue(data[part_name]["watertight"], f"{part_name} is not watertight")
+
+    def test_turntable_controller_safety_limits_and_protocol(self):
+        from firmware.turntable_controller import TurntableController, clamp_turntable_angle
+        ino_path = ROOT / "firmware" / "arduino_turntable" / "arduino_turntable.ino"
+        self.assertTrue(ino_path.exists())
+        ino_txt = ino_path.read_text(encoding="utf-8")
+        self.assertIn("Servo turntableServo;", ino_txt)
+        self.assertIn("MIN_SAFE_ANGLE = 30", ino_txt)
+        self.assertEqual(clamp_turntable_angle(0), 30)
+        self.assertEqual(clamp_turntable_angle(180), 150)
+
+        sent = []
+        ctrl = TurntableController(writer=lambda s: sent.append(s))
+        self.assertTrue(ctrl.is_connected)
+        self.assertEqual(ctrl.set_angle(10), 30)
+        ctrl.nod_notice()
+        ctrl.turn_away_privacy()
+        ctrl.face_user()
+        self.assertEqual(sent, ["ANGLE:30\n", "NOD\n", "PRIVACY\n", "HOME\n"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
