@@ -1,0 +1,10 @@
+{
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "three": "0.179.1"
+  },
+  "name": "aura-orbit",
+  "scripts": {
+    "build": "esbuild pilot.js --bundle --minify --format=esm --outfile=../ui_web/pilot.js"
+  }
+}

@@ -26,6 +26,7 @@ setup(
             "bpu_perception_node = aura_x5_ros.bpu_perception_node:main",
             "safety_gate_node = aura_x5_ros.safety_gate_node:main",
             "actuator_ui_bridge_node = aura_x5_ros.actuator_ui_bridge_node:main",
+            "pose_tracking_node = aura_x5_ros.pose_tracking_node:main",
         ],
     },
 )

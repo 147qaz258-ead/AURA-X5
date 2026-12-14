@@ -1,16 +1,95 @@
-"""RDK X5 Serial Turntable Controller for AURA-X5 V4 (MG996R / DS3218 via Arduino Shield).
+"""AURA-X5 turntable control contract; RDK X5 native PWM and legacy serial.
 
-Enforces software cable-protection angle bounds [30, 150] degrees and degrades cleanly
-to explicit offline telemetry when Arduino USB serial is not yet attached.
+A PWM interface is not position feedback. Native commissioning is explicit;
+importing or starting the application never moves the turntable.
 """
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional
+from threading import RLock
 
 
 MIN_SAFE_ANGLE = 30
 MAX_SAFE_ANGLE = 150
 CENTER_ANGLE = 90
+PWM_BOARD_PIN = 32
+PWM_HZ = 50
+
+
+def angle_to_duty(angle_deg: int) -> float:
+    """Initial 1–2 ms calibration; angles are targets, not measured positions."""
+    return (1000.0 + clamp_turntable_angle(angle_deg) * 1000.0 / 180.0) / 200.0
+
+
+class NativePWMBackend:
+    """Explicitly commissioned PWM backend; factory injectable for offline tests."""
+
+    def __init__(self, pwm_factory=None):
+        self._factory = pwm_factory
+        self._pwm = None
+        self._lock = RLock()
+        self.last_error = None
+        self._active = False
+
+    @property
+    def available(self):
+        if self._factory is not None:
+            return True
+        try:
+            return (Path('/sys/class/pwm/pwmchip0').exists()
+                    and 'RDK X5' in Path('/proc/device-tree/model').read_text(errors='replace'))
+        except OSError:
+            return False
+
+    @property
+    def active(self):
+        return self._active
+
+    def stop(self):
+        with self._lock:
+            if self._pwm is not None and self._active:
+                try:
+                    self._pwm.stop()
+                finally:
+                    self._active = False
+
+    def set_angle(self, angle):
+        with self._lock:
+            duty = angle_to_duty(angle)
+            try:
+                if self._pwm is None:
+                    factory = self._factory
+                    if factory is None:
+                        import Hobot.GPIO as GPIO
+                        GPIO.setmode(GPIO.BOARD)
+                        factory = GPIO.PWM
+                    self._pwm = factory(PWM_BOARD_PIN, PWM_HZ)
+                    # Hobot.GPIO 0.0.2 enables before configuring duty in start().
+                    self._pwm.ChangeDutyCycle(duty)
+                    self._pwm.start(duty)
+                    self._active = True
+                else:
+                    self._pwm.ChangeDutyCycle(duty)
+                    if not self._active:
+                        self._pwm.start(duty)
+                        self._active = True
+                self.last_error = None
+                return True
+            except Exception as exc:
+                self.stop()
+                self.last_error = str(exc)
+                return False
+
+    def close(self):
+        with self._lock:
+            pwm, self._pwm = self._pwm, None
+            self._active = False
+            if pwm is not None:
+                try:
+                    pwm.stop()
+                except Exception:
+                    pass
+
 
 
 def clamp_turntable_angle(angle_deg: int) -> int:
@@ -42,13 +121,26 @@ class TurntableStatus:
     port: Optional[str]
     target_angle: int
     last_command: str
+    backend: str = 'serial'
+    command_accepted: Optional[bool] = None
+    actual_angle: Optional[int] = None
+    feedback_available: bool = False
+    interface_available: bool = False
+    error: Optional[str] = None
+    output_active: bool = False
 
 
 class TurntableController:
     """Thread-safe non-blocking serial interface to V4 Arduino + MG996R base."""
 
-    def __init__(self, port: Optional[str] = None, baud: int = 115200, writer: Optional[Callable[[str], None]] = None):
-        self.port = port or auto_detect_arduino_port()
+    def __init__(self, port: Optional[str] = None, baud: int = 115200, writer: Optional[Callable[[str], None]] = None, *, backend: str = 'pwm', native_backend: Optional[NativePWMBackend] = None):
+        self.backend = 'serial' if writer is not None or port is not None else backend
+        if self.backend not in ('serial', 'pwm'):
+            raise ValueError('Unsupported turntable backend')
+        self._native = native_backend
+        self._last_accepted = None
+        self._error = None
+        self.port = (port or auto_detect_arduino_port()) if self.backend == 'serial' else None
         self.baud = baud
         self._writer = writer
         self._ser = None
@@ -66,22 +158,40 @@ class TurntableController:
 
     @property
     def is_connected(self) -> bool:
-        return (self._writer is not None) or (self._ser is not None)
+        # Compatibility field means command transport, not servo presence.
+        return self._native is not None and self._native.available if self.backend == 'pwm' else (self._writer is not None or self._ser is not None)
 
     def _send(self, raw_cmd: str) -> bool:
         self.last_command = raw_cmd.strip()
         self.sent_history.append(self.last_command)
-        if self._writer is not None:
-            self._writer(raw_cmd)
-            return True
-        if self._ser is not None:
-            try:
-                self._ser.write(raw_cmd.encode("ascii"))
-                self._ser.flush()
-                return True
-            except OSError:
+        self._last_accepted = False
+        self._error = None
+        if self.backend == 'pwm':
+            if self._native is None:
+                self._error = 'Native PWM awaiting physical commissioning'
                 return False
-        return False
+            if raw_cmd.strip() == 'PING':
+                self._last_accepted = self._native.available
+            elif raw_cmd.strip() == 'NOD':
+                self._error = 'Nod motion not commissioned for native turntable'
+                return False
+            else:
+                self._last_accepted = self._native.set_angle(self.target_angle)
+            self._error = self._native.last_error
+            return self._last_accepted
+        try:
+            if self._writer is not None:
+                self._writer(raw_cmd)
+                self._last_accepted = True
+            elif self._ser is not None:
+                self._ser.write(raw_cmd.encode('ascii'))
+                self._ser.flush()
+                self._last_accepted = True
+            else:
+                self._error = 'Serial transport unavailable'
+        except Exception as exc:
+            self._error = str(exc)
+        return self._last_accepted
 
     def set_angle(self, angle_deg: int) -> int:
         safe = clamp_turntable_angle(angle_deg)
@@ -112,10 +222,24 @@ class TurntableController:
         self._send(format_turntable_command("RIGHT"))
         return self.target_angle
 
+    def stop_output(self):
+        if self.backend != 'pwm':
+            raise RuntimeError('Stop output is only supported for native PWM')
+        if self._native is not None:
+            self._native.stop()
+        self.last_command = 'STOP'
+        self._last_accepted = None
+        self._error = None
+
     def status(self) -> TurntableStatus:
         return TurntableStatus(
             connected=self.is_connected,
             port=self.port,
             target_angle=self.target_angle,
             last_command=self.last_command,
+            backend=self.backend,
+            command_accepted=self._last_accepted,
+            interface_available=(self.is_connected if self.backend == 'serial' else NativePWMBackend().available or self.is_connected),
+            error=self._error,
+            output_active=(self._native.active if self.backend == 'pwm' and self._native is not None else False),
         )

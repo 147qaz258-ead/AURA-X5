@@ -21,6 +21,10 @@ TOPIC_ACTION_PROPOSAL = "/aura/action_proposal"
 TOPIC_HID_COMMAND = "/aura/hid_command"
 TOPIC_UI_STATE = "/aura/ui_state"
 TOPIC_DECISION_EVENT = "/aura/decision_event"
+TOPIC_USER_POSE = "/aura/user_pose"
+TOPIC_VOICE_EVENT = "/aura/voice_event"
+TOPIC_LOCAL_LLM_REPLY = "/aura/local_llm_reply"
+TOPIC_ENV_TELEMETRY = "/aura/env_telemetry"
 SERVICE_RESET_KILL_LATCH = "/aura/reset_kill_latch"
 
 VALID_PHYSICAL_APPROVAL_SOURCES = frozenset({

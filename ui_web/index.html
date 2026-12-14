@@ -1,711 +1,164 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AURA-X5 · 二次元桌面主动陪伴助手</title>
-  <style>
-    :root {
-      --bg: #080d1a;
-      --panel: rgba(16, 24, 44, 0.88);
-      --card-soft: rgba(24, 35, 62, 0.74);
-      --border: rgba(125, 211, 252, 0.22);
-      --accent: #38bdf8;
-      --accent-2: #a78bfa;
-      --mint: #34d399;
-      --warm: #fbbf24;
-      --text: #f8fafc;
-      --muted: #94a3b8;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
-    body {
-      background: radial-gradient(circle at 20% 24%, #142244 0%, var(--bg) 72%);
-      color: var(--text);
-      font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
-      height: 100vh;
-      overflow: hidden;
-      display: grid;
-      grid-template-rows: 42px 1fr 44px;
-      padding: 7px 10px;
-      gap: 7px;
-    }
-    header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 13px;
-      padding: 0 12px;
-    }
-    .brand { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; color: #e0f2fe; }
-    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
-    .pills { display: flex; gap: 6px; align-items: center; }
-    .pill {
-      padding: 3px 9px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 600;
-      background: rgba(51, 65, 85, 0.55);
-      border: 1px solid rgba(148, 163, 184, 0.25);
-      color: #cbd5e1;
-      white-space: nowrap;
-    }
-    .pill.ok { background: rgba(16, 185, 129, 0.22); border-color: rgba(52, 211, 153, 0.55); color: #a7f3d0; }
-    .pill.shield { background: rgba(167, 139, 250, 0.24); border-color: rgba(167, 139, 250, 0.6); color: #ede9fe; }
-    .pill.warm { background: rgba(251, 191, 36, 0.2); border-color: rgba(251, 191, 36, 0.55); color: #fde68a; }
-
-    main {
-      display: grid;
-      grid-template-columns: 262px 1fr;
-      gap: 10px;
-      min-height: 0;
-    }
-    .mascot-panel, .workspace-panel {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 15px;
-      padding: 8px 10px;
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-    }
-    .mascot-panel {
-      align-items: center;
-      justify-content: space-between;
-      gap: 5px;
-    }
-    .pet-stage {
-      position: relative;
-      width: 100%;
-      flex: 1;
-      min-height: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-      border-radius: 12px;
-      cursor: pointer;
-    }
-    canvas#auraCanvas {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      pointer-events: none;
-    }
-    .pet-floor {
-      position: absolute;
-      bottom: 8px;
-      width: 150px;
-      height: 22px;
-      border-radius: 50%;
-      background: radial-gradient(ellipse at center, rgba(56, 189, 248, 0.32) 0%, rgba(8, 13, 26, 0) 72%);
-      pointer-events: none;
-    }
-    #petSprite {
-      position: relative;
-      z-index: 1;
-      max-width: 96%;
-      max-height: 94%;
-      object-fit: contain;
-      filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.45));
-      transition: transform 0.18s ease;
-    }
-    .pet-stage:active #petSprite { transform: scale(0.95); }
-    .mood-badge {
-      position: absolute;
-      top: 6px;
-      left: 6px;
-      z-index: 2;
-      background: rgba(8, 13, 26, 0.78);
-      border: 1px solid rgba(125, 211, 252, 0.35);
-      color: #e0f2fe;
-      font-size: 10.5px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 999px;
-      white-space: nowrap;
-    }
-    .action-strip {
-      width: 100%;
-      display: grid;
-      grid-template-columns: repeat(6, 1fr);
-      gap: 4px;
-    }
-    .act-btn {
-      border: 1px solid rgba(148, 163, 184, 0.22);
-      background: rgba(15, 23, 42, 0.72);
-      color: #94a3b8;
-      border-radius: 7px;
-      padding: 4px 2px;
-      font-size: 10px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .act-btn.active {
-      background: rgba(56, 189, 248, 0.22);
-      border-color: var(--accent);
-      color: #f8fafc;
-    }
-    .persona-tabs {
-      width: 100%;
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 5px;
-    }
-    .persona-btn {
-      border: 1px solid rgba(148, 163, 184, 0.25);
-      background: rgba(30, 41, 59, 0.75);
-      color: #cbd5e1;
-      border-radius: 9px;
-      padding: 5px 2px;
-      font-size: 11px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .persona-btn.active {
-      background: linear-gradient(135deg, rgba(56, 189, 248, 0.34), rgba(167, 139, 250, 0.28));
-      border-color: var(--accent);
-      color: #ffffff;
-    }
-
-    .workspace-panel { justify-content: space-between; gap: 7px; }
-    .view-switch {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 6px;
-    }
-    .tabs { display: flex; gap: 5px; }
-    .tab-btn {
-      border: 1px solid rgba(148, 163, 184, 0.25);
-      background: rgba(30, 41, 59, 0.65);
-      color: #cbd5e1;
-      border-radius: 9px;
-      padding: 5px 11px;
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .tab-btn.active {
-      background: linear-gradient(135deg, rgba(56, 189, 248, 0.35), rgba(167, 139, 250, 0.32));
-      border-color: rgba(125, 211, 252, 0.65);
-      color: #fff;
-    }
-    .win-badge {
-      font-size: 11px;
-      color: #93c5fd;
-      background: rgba(15, 23, 42, 0.75);
-      padding: 4px 9px;
-      border-radius: 999px;
-      max-width: 175px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .tab-page {
-      flex: 1;
-      min-height: 0;
-      display: none;
-      flex-direction: column;
-      justify-content: space-between;
-      gap: 7px;
-    }
-    .tab-page.active { display: flex; }
-
-    .bubble-card {
-      flex: 1;
-      background: var(--card-soft);
-      border: 1px solid rgba(148, 163, 184, 0.22);
-      border-radius: 13px;
-      padding: 11px 14px;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      gap: 6px;
-      transition: border-color 0.25s;
-    }
-    .bubble-card.pending { border-color: rgba(251, 191, 36, 0.7); }
-    .bubble-card.approved { border-color: rgba(52, 211, 153, 0.75); }
-    .bubble-card.privacy { border-color: rgba(167, 139, 250, 0.75); }
-    .bubble-say { font-size: 11.5px; color: var(--accent); font-weight: 700; }
-    .bubble-title { font-size: 18px; font-weight: 700; color: #f8fafc; line-height: 1.28; }
-    .bubble-body { font-size: 13.5px; color: #cbd5e1; line-height: 1.46; }
-
-    .memory-list {
-      flex: 1;
-      min-height: 0;
-      overflow-y: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      padding-right: 4px;
-    }
-    .memory-item {
-      background: var(--card-soft);
-      border: 1px solid rgba(148, 163, 184, 0.18);
-      border-radius: 10px;
-      padding: 7px 10px;
-      font-size: 12px;
-      color: #e2e8f0;
-      display: flex;
-      gap: 8px;
-      align-items: center;
-    }
-    .mem-tag {
-      background: rgba(56, 189, 248, 0.22);
-      color: #7dd3fc;
-      border-radius: 6px;
-      padding: 2px 6px;
-      font-size: 10.5px;
-      font-weight: 700;
-      white-space: nowrap;
-    }
-    .preview-panel {
-      flex: 1;
-      background: #050914;
-      border-radius: 13px;
-      border: 1px solid rgba(125, 211, 252, 0.25);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-    }
-    .preview-panel img { max-width: 100%; max-height: 100%; object-fit: contain; display: none; }
-    .preview-tip { font-size: 13px; color: var(--muted); text-align: center; line-height: 1.6; padding: 12px; }
-
-    .quick-bar {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 6px;
-    }
-    .btn-quick {
-      background: rgba(30, 41, 59, 0.88);
-      border: 1px solid rgba(125, 211, 252, 0.26);
-      border-radius: 9px;
-      padding: 6px 4px;
-      font-size: 11.5px;
-      font-weight: 600;
-      color: #e2e8f0;
-      cursor: pointer;
-    }
-    .btn-quick:active { transform: scale(0.97); }
-    .actions { display: grid; grid-template-columns: 1.25fr 1fr auto; gap: 8px; }
-    .btn-main {
-      border: none;
-      border-radius: 10px;
-      padding: 9px 12px;
-      font-size: 14px;
-      font-weight: 700;
-      cursor: pointer;
-      color: #fff;
-    }
-    .btn-main:active { transform: scale(0.97); }
-    .btn-yes { background: linear-gradient(135deg, #0ea5e9, #2563eb); }
-    .btn-no  { background: rgba(71, 85, 105, 0.85); color: #e2e8f0; }
-    .btn-reset { background: rgba(244, 63, 94, 0.88); font-size: 12px; display: none; }
-    .btn-reset.show { display: block; }
-
-    footer {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
-    }
-    .tele {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 4px 10px;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-    }
-    .tele-k { font-size: 10px; color: var(--muted); }
-    .tele-v { font-size: 11.5px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-    @media (min-width: 1100px) {
-      body { grid-template-rows: 52px 1fr 56px; padding: 12px 18px; gap: 10px; }
-      main { grid-template-columns: 340px 1fr; gap: 16px; }
-      .bubble-title { font-size: 24px; }
-      .bubble-body { font-size: 16px; }
-    }
-  </style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d1735">
+  <link rel="icon" href="data:,">
+  <title>AURA X5 · 桌面搭档</title>
+  <link rel="stylesheet" href="scenes.css?v=6">
+  <link rel="stylesheet" href="orbit.css?v=5">
+  <script type="module" src="scenes.js?v=11"></script>
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <div class="dot"></div>
-      <span id="brandTitle">小鲸鱼桌面陪伴助手</span>
+  <main id="stage" aria-label="AURA X5 桌面搭档"></main>
+  <div id="announcement" class="visually-hidden" role="status"></div>
+  <div id="gesture-hud" class="floating-hud" hidden aria-live="polite"></div>
+  <div id="volume-hud" class="floating-hud volume-hud" hidden aria-live="polite">
+    <span class="hud-title">音量</span>
+    <div class="hud-bar"><i id="volume-hud-fill"></i></div>
+    <strong id="volume-hud-val">80%</strong>
+  </div>
+
+  <template id="room-now">
+    <div class="panel home-panel">
+      <header class="panel-heading">
+        <div class="now-clock"><time class="clock-time"></time><div><span class="clock-date"></span><span id="window-name" class="desktop-label"></span></div></div>
+        <div class="state-pill" id="char-state-pill" data-state="IDLE"><i></i><span id="char-state-label">待机陪伴</span></div>
+      </header>
+      <div class="focus-card">
+        <div class="focus-copy scroll-area" data-scroll tabindex="0">
+          <h2 id="proposal-title">今天也一起加油。</h2>
+          <p id="proposal-summary">轻触星航员打个招呼，或挥手切换页面。</p>
+          <div class="voice-dialog" id="voice-dialog" hidden>
+            <p class="dialog-user" id="dialog-user" hidden></p>
+            <p class="dialog-reply" id="dialog-reply" hidden></p>
+          </div>
+          <p class="label" id="next-calendar" hidden></p>
+        </div>
+      </div>
+      <div class="button-row">
+        <button class="button primary" data-action="voice-talk" id="btn-voice-talk" data-icon="mic">开口说话</button>
+        <button class="button" data-action="open-calendar" data-icon="calendar">日历</button>
+        <button class="button primary" data-decision="approve" data-icon="check" hidden>批准</button>
+        <button class="button" data-decision="reject" hidden>拒绝</button>
+        <button class="button" data-action="privacy" data-icon="eye"><span id="privacy-label">休眠</span></button>
+      </div>
+      <div class="cast" id="paint-box" aria-label="星航员涂装" hidden>
+        <span class="label">涂装</span>
+        <button class="persona" style="--persona-color:#bbb5ff" data-paint="0">星云</button>
+        <button class="persona" style="--persona-color:#83ffe0" data-paint="1">极光</button>
+        <button class="persona" style="--persona-color:#ffb485" data-paint="2">日珥</button>
+        <button class="persona" data-action="replay" aria-label="重播入场动画">重播入场</button>
+      </div>
     </div>
-    <div class="pills">
-      <div class="pill" id="pillPC">等待电脑上线</div>
-      <div class="pill ok" id="pillBPU">芯片加速就绪</div>
-      <div class="pill" id="pillTemp">温度 --°C</div>
-      <div class="pill" id="pillPriv">视线正常</div>
+  </template>
+
+  <template id="room-calendar">
+    <div class="panel calendar-panel">
+      <div class="calendar-layout">
+        <div class="month" data-month-gesture aria-label="月历，可以左右滑动翻月">
+          <div class="month-header">
+            <button class="button icon-button" data-action="prev-month" data-icon="left" aria-label="上个月"></button>
+            <h2 id="month-title"></h2>
+            <button class="button icon-button" data-action="next-month" data-icon="right" aria-label="下个月"></button>
+          </div>
+          <div class="weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+          <div class="month-days" id="month-days" aria-labelledby="month-title"></div>
+        </div>
+        <section class="day-agenda" aria-labelledby="agenda-date">
+          <header class="agenda-heading"><h2 id="agenda-date"></h2><button class="button" data-action="today">今天</button></header>
+          <div class="day-caption"><span id="lunar-date"></span><span id="agenda-count"></span></div>
+          <div class="agenda-list scroll-area" data-scroll id="calendar-list" tabindex="0"></div>
+          <div class="agenda-foot"><span class="label" id="calendar-sync" role="status"></span></div>
+        </section>
+      </div>
     </div>
-  </header>
+  </template>
 
-  <main>
-    <section class="mascot-panel">
-      <div class="pet-stage" onclick="pokePet()" title="点我互动">
-        <canvas id="auraCanvas" width="240" height="240"></canvas>
-        <div class="pet-floor"></div>
-        <img id="petSprite" src="assets/pets/deepseek/long_wave.gif" alt="AI桌宠" />
-        <div class="mood-badge" id="moodBadge">招手陪伴中</div>
+  <template id="room-inbox">
+    <div class="panel">
+      <header class="panel-heading">
+        <div class="panel-title" data-heading="inbox"><h1>收件箱</h1></div>
+        <span class="label accent" id="task-count"></span>
+      </header>
+      <div class="tabs" aria-label="任务状态">
+        <button data-filter="all" aria-pressed="true">全部</button>
+        <button data-filter="active" aria-pressed="false">待处理</button>
+        <button data-filter="done" aria-pressed="false">已完成</button>
+        <button data-filter="failed" aria-pressed="false">异常</button>
       </div>
+      <div class="data-list scroll-area" data-scroll id="task-list" tabindex="0"></div>
+    </div>
+  </template>
 
-      <div class="action-strip">
-        <button class="act-btn active" id="actIdle" onclick="setAction('idle', true)">待机</button>
-        <button class="act-btn" id="actWave" onclick="setAction('wave', true)">招手</button>
-        <button class="act-btn" id="actWork" onclick="setAction('work', true)">干活</button>
-        <button class="act-btn" id="actRead" onclick="setAction('read', true)">看书</button>
-        <button class="act-btn" id="actHappy" onclick="setAction('happy', true)">比心</button>
-        <button class="act-btn" id="actSleep" onclick="setAction('sleep', true)">小憩</button>
-      </div>
-
-      <div class="persona-tabs">
-        <button class="persona-btn active" id="pBtnDeepseek" onclick="selectPersona('deepseek')">鲸鱼娘</button>
-        <button class="persona-btn" id="pBtnChatgpt" onclick="selectPersona('chatgpt')">白龙娘</button>
-        <button class="persona-btn" id="pBtnGemini" onclick="selectPersona('gemini')">双子猫娘</button>
-      </div>
+  <template id="room-memory">
+    <button class="projection" data-action="controls" aria-label="显示或隐藏投屏控制栏">
+      <img id="pc-preview" alt="电脑桌面投屏" decoding="async" hidden>
+    </button>
+    <div id="preview-hint" class="empty"></div>
+    <div class="projection-tools">
+      <button class="button" data-icon="scan" data-action="fit" hidden>完整画面</button>
+      <button class="button" data-icon="book" data-action="journal" aria-expanded="false">最近记忆</button>
+    </div>
+    <section id="journal" class="panel" hidden>
+      <header class="panel-heading">
+        <div class="panel-title" data-heading="book"><h1>最近记忆</h1></div>
+        <span class="label accent" id="memory-count"></span>
+        <button class="button" data-action="journal">返回投屏</button>
+      </header>
+      <div class="data-list scroll-area" data-scroll id="memory-list" tabindex="0"></div>
     </section>
+  </template>
 
-    <section class="workspace-panel">
-      <div class="view-switch">
-        <div class="tabs">
-          <button class="tab-btn active" id="tabBtnReport" onclick="switchTab('report')">贴心汇报</button>
-          <button class="tab-btn" id="tabBtnMemory" onclick="switchTab('memory')">今日记忆</button>
-          <button class="tab-btn" id="tabBtnScreen" onclick="switchTab('screen')">桌面画面</button>
-          <button class="tab-btn" id="tabBtnMotor" onclick="switchTab('motor')">底座转向</button>
+  <template id="room-hw">
+    <div class="panel">
+      <header class="panel-heading">
+        <div class="panel-title" data-heading="chip"><h1>设置与具身</h1></div>
+        <span class="label accent" id="hw-state-badge">RDK X5</span>
+      </header>
+      <div class="hardware-content scroll-area" data-scroll tabindex="0">
+        <div class="metrics">
+          <div class="metric"><span class="label">语音与手势</span><strong id="metric-bpu">初始化中</strong></div>
+          <div class="metric"><span class="label">端侧智能体</span><strong id="metric-llm">等待数据</strong></div>
+          <div class="metric"><span class="label">角色状态</span><strong id="metric-pose">待机陪伴</strong></div>
+          <div class="metric"><span class="label">温度 · 舵机</span><strong id="metric-temp">等待数据</strong></div>
         </div>
-        <div class="win-badge" id="winBadge">在忙：我的桌面</div>
-      </div>
-
-      <div class="tab-page active" id="pageReport">
-        <div class="bubble-card" id="bubbleCard">
-          <div class="bubble-say" id="bubbleSay">小助手对你说：</div>
-          <div class="bubble-title" id="propTitle">早安~ 我已经准备好陪你工作啦</div>
-          <div class="bubble-body" id="propSummary">
-            我会默默记住你今天在忙的事情，顺手帮你整理报错、保存进度、汇总页面要点，联通多个小助手一起替你分担。
+        <div class="settings-card">
+          <div class="setting-row">
+            <span class="label">扬声器音量</span>
+            <input id="volume-slider" type="range" min="135" max="191" value="186" aria-label="扬声器音量">
+            <strong id="volume-value">91%</strong>
+            <button class="button compact" data-action="voice-mute" id="btn-voice-mute">静音</button>
+          </div>
+          <div class="setting-row">
+            <span class="label">声线</span>
+            <button class="button compact" data-profile="deepseek_chan">鲸鱼娘</button>
+            <button class="button compact" data-profile="xiaoyi">晓伊</button>
+            <button class="button compact" data-profile="yunxi">云希</button>
+            <button class="button compact primary" data-action="voice-test">语音试音</button>
           </div>
         </div>
-      </div>
-
-      <div class="tab-page" id="pageMemory">
-        <div class="memory-list" id="memoryList">
-          <div class="memory-item"><span class="mem-tag">记忆管家</span><span>桌面陪伴已上线，开始自动记录今日工作流</span></div>
+        <div class="hardware-controls" aria-label="角色状态演出">
+          <button class="button compact" data-char-demo="LISTENING">倾听</button>
+          <button class="button compact" data-char-demo="THINKING">思考</button>
+          <button class="button compact" data-char-demo="HAPPY">开心</button>
+          <button class="button compact" data-char-demo="SURPRISED">惊讶</button>
+          <button class="button compact" data-char-demo="SLEEPING">休眠</button>
+          <button class="button compact" data-char-demo="IDLE">待机</button>
+        </div>
+        <div class="hardware-controls" aria-label="云台控制">
+          <button class="button compact" data-command="turntable_left" data-icon="left">左转</button>
+          <button class="button compact" data-command="turntable_center">回正</button>
+          <button class="button compact" data-command="turntable_right" data-icon="right">右转</button>
+          <button class="button compact" data-command="turntable_nod">欢呼</button>
+          <button class="button compact" data-command="turntable_privacy">侧身</button>
+        </div>
+        <div class="hardware-controls" aria-label="视觉跟随" hidden>
+          <a class="button" id="face-follow-entry" href="/face_follow.html">人脸跟随控制台</a>
         </div>
       </div>
-
-      <div class="tab-page" id="pageScreen">
-        <div class="preview-panel">
-          <img id="pcPreview" alt="桌面同步缩略图" />
-          <div class="preview-tip" id="previewEmpty">电脑端上线后，这里会轻轻同步你正在忙的画面缩略图~</div>
-        </div>
-      </div>
-
-      <div class="tab-page" id="pageMotor">
-        <div class="bubble-card" style="gap: 10px;">
-          <div class="bubble-say" id="motorStatus">电动转盘云台（MG996R 缓动控制）：检测连接中…</div>
-          <div class="bubble-body" style="font-size:12.5px;">
-            连接 Arduino + 扩展板后，小助手会在主动汇报时轻轻摇晃，进入隐私避嫌时自动侧身转身（安全限位 30°~150° 防拉断线缆）。
-          </div>
-          <div class="quick-bar" style="grid-template-columns: repeat(5, 1fr);">
-            <button class="btn-quick" onclick="sendCommand('turntable_left')">向左转头</button>
-            <button class="btn-quick" onclick="sendCommand('turntable_center')">回正 90°</button>
-            <button class="btn-quick" onclick="sendCommand('turntable_right')">向右转头</button>
-            <button class="btn-quick" onclick="sendCommand('turntable_nod')">开心摇晃</button>
-            <button class="btn-quick" onclick="sendCommand('turntable_privacy')">侧身避嫌</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="quick-bar">
-        <button class="btn-quick" onclick="sendCommand('capture_now')">帮我记一笔</button>
-        <button class="btn-quick" onclick="sendCommand('trigger_save')">顺手保存</button>
-        <button class="btn-quick" onclick="sendCommand('bpu_scan')">看一眼画面</button>
-        <button class="btn-quick" onclick="sendCommand('toggle_privacy')">遮眼保护隐私</button>
-      </div>
-
-      <div class="actions">
-        <button class="btn-main btn-yes" onclick="sendDecision('approve')">好的，就这么办</button>
-        <button class="btn-main btn-no" onclick="sendDecision('reject')">先不用啦</button>
-        <button class="btn-main btn-reset" id="btnResetLatch" onclick="resetLatch()">恢复互动</button>
-      </div>
-    </section>
-  </main>
-
-  <footer>
-    <div class="tele"><span class="tele-k">协同智能体</span><span class="tele-v">记忆管家 · 编程助手 · 速读秘书</span></div>
-    <div class="tele"><span class="tele-k">智能加速引擎</span><span class="tele-v" id="tBpu">本地 AI 引擎待命</span></div>
-    <div class="tele"><span class="tele-k">桌面协同通道</span><span class="tele-v" id="tHid">无线双向同步中</span></div>
-    <div class="tele"><span class="tele-k">最近处理结果</span><span class="tele-v" id="tGate">守护模式已开启</span></div>
-  </footer>
-
-  <script>
-    const PET_PACK = {
-      deepseek: {
-        name: "DeepSeek 鲸鱼娘桌面助手",
-        color1: "#38bdf8",
-        color2: "#2563eb",
-        actions: {
-          idle: "assets/pets/deepseek/long_wave.gif",
-          wave: "assets/pets/deepseek/long_wave.gif",
-          work: "assets/pets/deepseek/long_working.png",
-          read: "assets/pets/deepseek/long_reading.png",
-          happy: "assets/pets/deepseek/long_greeting.png",
-          sleep: "assets/pets/deepseek/long_sleeping.png",
-          think: "assets/pets/deepseek/long_surprised.png",
-          pout: "assets/pets/deepseek/long_pouting.png",
-        },
-      },
-      chatgpt: {
-        name: "ChatGPT 白龙娘桌面助手",
-        color1: "#c4b5fd",
-        color2: "#818cf8",
-        actions: {
-          idle: "assets/pets/chatgpt/idle_breathing.gif",
-          wave: "assets/pets/chatgpt/greeting_wave.gif",
-          work: "assets/pets/chatgpt/laptop_working.gif",
-          read: "assets/pets/chatgpt/reading.gif",
-          happy: "assets/pets/chatgpt/happy_hearts.gif",
-          sleep: "assets/pets/chatgpt/sleeping.gif",
-          think: "assets/pets/chatgpt/thinking_inspiration.gif",
-          pout: "assets/pets/chatgpt/running.gif",
-        },
-      },
-      gemini: {
-        name: "Gemini 双子猫娘桌面助手",
-        color1: "#a78bfa",
-        color2: "#38bdf8",
-        actions: {
-          idle: "assets/pets/gemini/idle_breathing.gif",
-          wave: "assets/pets/gemini/greeting_wave.gif",
-          work: "assets/pets/gemini/laptop_working.gif",
-          read: "assets/pets/gemini/reading.gif",
-          happy: "assets/pets/gemini/happy_hearts.gif",
-          sleep: "assets/pets/gemini/sleeping.gif",
-          think: "assets/pets/gemini/inspiration.gif",
-          pout: "assets/pets/gemini/chibi_idle.gif",
-        },
-      },
-    };
-
-    const ACTION_LABELS = {
-      idle: "乖巧陪伴中",
-      wave: "向你挥手打招呼~",
-      work: "认真在电脑前记笔记",
-      read: "翻书整理要点中",
-      happy: "办好啦，超开心！",
-      sleep: "遮眼避嫌 / 小憩中",
-      think: "灵感一闪！发现新动态",
-      pout: "先休息一下下~",
-    };
-
-    let ws = null;
-    let activePersona = "deepseek";
-    let activeAction = "idle";
-    let manualPinUntil = 0;
-
-    const canvas = document.getElementById("auraCanvas");
-    const ctx = canvas.getContext("2d");
-
-    function renderHalo(ts) {
-      const t = ts * 0.002;
-      const w = canvas.width, h = canvas.height, cx = w / 2, cy = h / 2;
-      ctx.clearRect(0, 0, w, h);
-      const p = PET_PACK[activePersona];
-      const r = 104 + Math.sin(t) * 7;
-      const g = ctx.createRadialGradient(cx, cy, 18, cx, cy, r);
-      g.addColorStop(0, p.color1 + "40");
-      g.addColorStop(0.65, p.color2 + "18");
-      g.addColorStop(1, "rgba(8,13,26,0)");
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fill();
-      requestAnimationFrame(renderHalo);
-    }
-    requestAnimationFrame(renderHalo);
-
-    function applyPetSprite() {
-      const p = PET_PACK[activePersona];
-      const src = p.actions[activeAction] || p.actions.idle;
-      const img = document.getElementById("petSprite");
-      if (!img.getAttribute("src") || !img.getAttribute("src").endsWith(src)) {
-        img.src = src;
-      }
-      document.getElementById("moodBadge").textContent = ACTION_LABELS[activeAction] || "陪伴中";
-      document.getElementById("brandTitle").textContent = p.name;
-
-      const mapBtn = { idle: "actIdle", wave: "actWave", work: "actWork", read: "actRead", happy: "actHappy", sleep: "actSleep" };
-      Object.entries(mapBtn).forEach(([k, id]) => {
-        document.getElementById(id).classList.toggle("active", activeAction === k);
-      });
-    }
-
-    function setAction(action, isManual = false) {
-      activeAction = action;
-      if (isManual) manualPinUntil = Date.now() + 8000;
-      applyPetSprite();
-    }
-
-    function selectPersona(name) {
-      activePersona = name;
-      document.getElementById("pBtnDeepseek").classList.toggle("active", name === "deepseek");
-      document.getElementById("pBtnChatgpt").classList.toggle("active", name === "chatgpt");
-      document.getElementById("pBtnGemini").classList.toggle("active", name === "gemini");
-      applyPetSprite();
-    }
-
-    function pokePet() {
-      setAction(activeAction === "wave" ? "happy" : "wave", true);
-      document.getElementById("bubbleSay").textContent = "小助手歪了歪头：";
-    }
-
-    function switchTab(tab) {
-      document.getElementById("tabBtnReport").classList.toggle("active", tab === "report");
-      document.getElementById("tabBtnMemory").classList.toggle("active", tab === "memory");
-      document.getElementById("tabBtnScreen").classList.toggle("active", tab === "screen");
-      document.getElementById("tabBtnMotor").classList.toggle("active", tab === "motor");
-      document.getElementById("pageReport").classList.toggle("active", tab === "report");
-      document.getElementById("pageMemory").classList.toggle("active", tab === "memory");
-      document.getElementById("pageScreen").classList.toggle("active", tab === "screen");
-      document.getElementById("pageMotor").classList.toggle("active", tab === "motor");
-    }
-
-    function connectWS() {
-      const host = location.hostname || "127.0.0.1";
-      ws = new WebSocket(`ws://${host}:8765`);
-      ws.onmessage = (ev) => {
-        const data = JSON.parse(ev.data);
-        if (data.type !== "ui_state") return;
-
-        document.getElementById("propTitle").textContent = data.proposal_title || "随时待命中~";
-        document.getElementById("propSummary").textContent = data.proposal_summary || "";
-        document.getElementById("winBadge").textContent = `在忙：${(data.window_title || "我的桌面").slice(0, 16)}`;
-
-        const imgEl = document.getElementById("pcPreview");
-        const emptyEl = document.getElementById("previewEmpty");
-        if (data.privacy_shield) {
-          imgEl.style.display = "none";
-          emptyEl.style.display = "block";
-          emptyEl.innerHTML = "已进入隐私守护状态<br/>敏感窗口画面我不偷看哦~";
-        } else if (data.preview_b64) {
-          imgEl.src = "data:image/jpeg;base64," + data.preview_b64;
-          imgEl.style.display = "block";
-          emptyEl.style.display = "none";
-        }
-
-        const pillPC = document.getElementById("pillPC");
-        pillPC.textContent = data.connected_pc ? "桌面已连通" : "等待电脑上线";
-        pillPC.className = "pill " + (data.connected_pc ? "ok" : "");
-
-        const pillPriv = document.getElementById("pillPriv");
-        if (data.privacy_shield) {
-          pillPriv.textContent = "已遮眼避嫌";
-          pillPriv.className = "pill shield";
-        } else {
-          pillPriv.textContent = "视线正常";
-          pillPriv.className = "pill";
-        }
-
-        const pillTemp = document.getElementById("pillTemp");
-        if (typeof data.soc_temp_c === "number") {
-          pillTemp.textContent = `核心 ${data.soc_temp_c.toFixed(1)}°C`;
-          pillTemp.className = "pill " + (data.soc_temp_c >= 70 ? "warm" : "ok");
-        }
-
-        const pillBpu = document.getElementById("pillBPU");
-        const tBpu = document.getElementById("tBpu");
-        if (typeof data.bpu_ms === "number") {
-          pillBpu.textContent = `感知 ${data.bpu_fps || "--"} 帧/秒`;
-          tBpu.textContent = `本地视觉 · ${data.bpu_ms} 毫秒`;
-        }
-
-        const motorEl = document.getElementById("motorStatus");
-        if (motorEl) {
-          const deg = typeof data.turntable_angle === "number" ? data.turntable_angle : 90;
-          motorEl.textContent = data.turntable_connected
-            ? `电动转盘云台在线 · 当前朝向 ${deg}°`
-            : `电动转盘待接入 Arduino 串口 · 目标朝向 ${deg}°`;
-        }
-
-        if (Array.isArray(data.memory_journal) && data.memory_journal.length > 0) {
-          const list = document.getElementById("memoryList");
-          list.innerHTML = data.memory_journal.map((item) => {
-            const safeAgent = String(item.agent || "记忆管家").replace(/</g, "&lt;");
-            const safeText = String(item.text || "").replace(/</g, "&lt;");
-            const safeTime = String(item.time || "").replace(/</g, "&lt;");
-            return `<div class="memory-item"><span class="mem-tag">${safeTime} ${safeAgent}</span><span>${safeText}</span></div>`;
-          }).join("");
-        }
-
-        const tel = data.telemetry || {};
-        document.getElementById("tHid").textContent = tel.hid_keyboard_ready ? "物理直连键盘就绪" : "Wi-Fi 双向同步中";
-        if (Array.isArray(data.history) && data.history.length > 0) {
-          document.getElementById("tGate").textContent = data.history[0];
-        } else {
-          document.getElementById("tGate").textContent = data.kill_latched ? "已暂停动作（可恢复）" : "守护模式已开启";
-        }
-        document.getElementById("btnResetLatch").classList.toggle("show", !!data.kill_latched);
-
-        const card = document.getElementById("bubbleCard");
-        const bubbleSay = document.getElementById("bubbleSay");
-        card.classList.remove("pending", "approved", "privacy");
-        const st = String(data.status_banner || "");
-        const actType = String(data.action_type || "");
-
-        let autoAction = "idle";
-        if (data.privacy_shield || data.kill_latched) {
-          card.classList.add("privacy");
-          bubbleSay.textContent = "隐私守护开启：";
-          autoAction = "sleep";
-        } else if (st.includes("PENDING")) {
-          card.classList.add("pending");
-          bubbleSay.textContent = "小助手刚才顺手帮你看了看：";
-          if (actType === "hid_ctrl_s" || actType === "inspect_error") autoAction = "work";
-          else if (actType === "summarize_page") autoAction = "read";
-          else if (actType === "focus_break") autoAction = "sleep";
-          else autoAction = "think";
-        } else if (st.includes("APPROVED") || st.includes("VERIFIED")) {
-          card.classList.add("approved");
-          bubbleSay.textContent = "已经帮你办好咯：";
-          autoAction = "happy";
-        } else {
-          bubbleSay.textContent = "小助手对你说：";
-          autoAction = "idle";
-        }
-
-        if (Date.now() > manualPinUntil) {
-          setAction(autoAction, false);
-        }
-      };
-      ws.onclose = () => setTimeout(connectWS, 1500);
-    }
-    connectWS();
-
-    function sendDecision(decision) {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "ui_decision", decision }));
-      }
-    }
-    function sendCommand(command) {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "ui_command", command }));
-      }
-    }
-    function resetLatch() {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "reset_kill_latch" }));
-      }
-    }
-    window.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") sendDecision("approve");
-      if (e.key === "Escape") sendDecision("reject");
-    });
-  </script>
+    </div>
+  </template>
 </body>
 </html>

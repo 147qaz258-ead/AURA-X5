@@ -111,16 +111,34 @@ class XPT2046Touch:
 
 
 class PrivacyAndControls:
-    """Manages RDK X5 40-Pin GPIO controls: Privacy Sense, Kill-Switch, EC11, Fan PWM."""
+    """Manages RDK X5 40-Pin GPIO controls: Privacy Sense, Kill-Switch, EC11, Fan PWM.
+
+    Board pin 32 belongs to the pan servo (turntable_controller.PWM_BOARD_PIN).
+    The fan PWM driver must never claim that pin, so it stays disabled unless a
+    different, verified pin is configured through AURA_FAN_PWM_PIN.
+    """
+
     PIN_KILL_SW = 7
     PIN_EC11_A = 13
     PIN_EC11_B = 15
     PIN_EC11_SW = 16
     PIN_PRIVACY_SENSE = 29
     PIN_BUZZER_PWM = 31
-    PIN_FAN_PWM = 32
+    RESERVED_SERVO_PIN = 32
+    PIN_FAN_PWM = None  # set AURA_FAN_PWM_PIN to a non-conflicting pin to enable
 
     def __init__(self):
+        import os
+
+        fan_pin = os.environ.get("AURA_FAN_PWM_PIN", "").strip()
+        if fan_pin:
+            pin = int(fan_pin)
+            if pin == self.RESERVED_SERVO_PIN:
+                raise HardwareUnavailableError(
+                    "board pin 32 is reserved for the pan servo; pick another fan PWM pin"
+                )
+            self.PIN_FAN_PWM = pin
+        self.fan_pwm = None
         try:
             import Hobot.GPIO as GPIO  # type: ignore
             self.GPIO = GPIO
@@ -130,8 +148,9 @@ class PrivacyAndControls:
             GPIO.setup(self.PIN_EC11_B, GPIO.IN)
             GPIO.setup(self.PIN_EC11_SW, GPIO.IN)
             GPIO.setup(self.PIN_PRIVACY_SENSE, GPIO.IN)
-            self.fan_pwm = GPIO.PWM(self.PIN_FAN_PWM, 25000)
-            self.fan_pwm.start(40)
+            if self.PIN_FAN_PWM is not None:
+                self.fan_pwm = GPIO.PWM(self.PIN_FAN_PWM, 25000)
+                self.fan_pwm.start(40)
         except Exception as exc:
             raise HardwareUnavailableError(f"Hobot.GPIO unavailable (not running on RDK X5?): {exc}") from exc
 
@@ -143,4 +162,6 @@ class PrivacyAndControls:
         return self.GPIO.input(self.PIN_KILL_SW) == 0
 
     def set_fan_duty(self, pct: int) -> None:
+        if self.fan_pwm is None:
+            raise HardwareUnavailableError("fan PWM is not configured on this build")
         self.fan_pwm.ChangeDutyCycle(max(0, min(100, int(pct))))

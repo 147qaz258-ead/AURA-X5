@@ -13,12 +13,12 @@
 
 ## Target Strategy
 - **Guaranteed Baseline:** `RDK Advocator` title + official merchandise kit (mug, socks, mousepad, sticker) upon completing ≥ 9 compliant external posts.
-- **Primary Competitive Target:** **TOP Voice — Writer ($500)** with 9 deeply technical, data-backed engineering articles on Zhihu / CSDN / Juejin / Medium.
-- **Secondary Competitive Target:** **TOP Voice — Producer ($500)** with the final 1080p Stage 3 demo video on Bilibili / YouTube (#10).
+- **Primary Competitive Target:** **TOP Voice — Writer ($500)** with a portfolio of deeply technical, data-backed engineering articles on Zhihu / CSDN / Juejin / Medium.
+- **Secondary Competitive Target:** **TOP Voice — Producer ($500)** with the final 1080p Stage 3 demo video on Bilibili / YouTube (#12).
 
 ---
 
-## 10-Post Engineering Content Matrix (9 Articles Ready Now + 1 Stage 3 Video)
+## 12-Post Engineering Content Matrix (11 Articles + 1 Stage 3 Video)
 
 | # | Recommended Date | Format | Title | Article & Cover Path | Official Mention & Link | Status | Public URL & Verified Views |
 |---|---|---|---|---|---|---|---|
@@ -31,4 +31,6 @@
 | 7 | Ready Now | Embedded Security | 一根 Type-C 线搞定网络与硬件键鼠：D-Robotics RDK X5 USB-C Composite Gadget 与 Kill-Switch 安全门控实战 | [`07_rdk_x5_usb_composite_hid_kill_switch.md`](./advocator_posts/07_rdk_x5_usb_composite_hid_kill_switch.md) · `cover_07_usbc_hid_kill_switch.jpg` | D-Robotics RDK X5 + Docs | **Ready (With Cover)** | `<url>` |
 | 8 | Ready Now | Robotics ROS 2 | 从裸脚本到机器人总线：在 D-Robotics RDK X5 上构建 ROS 2 四节点架构、多传感器时间同步与 Fail-Fast 基线 | [`08_ros2_four_nodes_time_sync_rdk_x5.md`](./advocator_posts/08_ros2_four_nodes_time_sync_rdk_x5.md) · `cover_08_ros2_four_nodes.jpg` | D-Robotics RDK X5 + Course Demos | **Ready (With Cover)** | `<url>` |
 | 9 | Ready Now | Driver & UI | D-Robotics RDK X5 副屏交互的双重演进：`/dev/mem` 寄存器级 C 驱动 3.5 寸屏 vs 零依赖 60 FPS HDMI Web 终端 | [`09_rdk_x5_ili9486_c_driver_vs_60fps_hdmi.md`](./advocator_posts/09_rdk_x5_ili9486_c_driver_vs_60fps_hdmi.md) · `cover_09_c_driver_vs_60fps_hdmi.jpg` | D-Robotics RDK X5 + Docs | **Ready (With Cover)** | `<url>` |
-| 10 | Dec 12–14 | Demo Video (Bilibili + YouTube) | 【RDK 冬季挑战赛】AURA-X5 完整开源演示：10 TOPS BPU 并发压测 + ROS 2 + 物理旋钮审批 + 硬件急停 | Final 3–7 min 1080p demo video + Stage 3 concurrent benchmark results | RDK Challenge + Official Repo | Planned (Stage 3) | `<url>` |
+| 10 | Ready Now | Debugging / Embedded Vision | 插上摄像头却找不到 `/dev/video0`？我在 D-Robotics RDK X5 上跑通 USB-UART 实时图像流 | [`10_usb_uart_camera_stream_rdk_x5.md`](./advocator_posts/10_usb_uart_camera_stream_rdk_x5.md) · `whcm_frame_sample_320x240.jpg` | D-Robotics RDK X5 + Challenge Repo | **Drafted (cover pending)** | `<url>` |
+| 11 | Ready Now | Robotics Vision / Visual Servoing | 舵机不回传角度，机器人怎么知道该往哪转？我在 D-Robotics RDK X5 上做视觉闭环人脸跟随 | [`11_visual_servo_face_follow_rdk_x5.md`](./advocator_posts/11_visual_servo_face_follow_rdk_x5.md) · `FACE_FOLLOW.md` · `test_follow_logic.py` | D-Robotics RDK X5 + Challenge Repo | **Drafted (software tested; final hardware acceptance pending)** | `<url>` |
+| 12 | Dec 12–14 | Demo Video (Bilibili + YouTube) | 【RDK 冬季挑战赛】AURA-X5 完整开源演示：10 TOPS BPU 并发压测 + ROS 2 + 物理旋钮审批 + 硬件急停 | Final 3–7 min 1080p demo video + Stage 3 concurrent benchmark results | RDK Challenge + Official Repo | Planned (Stage 3) | `<url>` |

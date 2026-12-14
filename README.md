@@ -34,6 +34,8 @@ AURA-X5 is a desktop embodied proactive AI agent device powered by **D-Robotics 
 | **Hardware (V1 & V2)** | Custom KiCad PCB (0 DRC errors), Gerber, 3D STEP/STL, V2 Solderless HDMI Guide | [`electronics/`](./electronics/) · [`mechanical/`](./mechanical/) · [`docs/02_manufacturing_and_assembly.md`](./docs/02_manufacturing_and_assembly.md) · [`docs/03_hdmi_solderless_guide.md`](./docs/03_hdmi_solderless_guide.md) |
 | **Showcase PR** | Official Winter Challenge PR Template (for `D-Robotics/Robotics-Dream-Keeper-Challenge-Winter`) | [`showcase_pr/ParticipantName-Project-AURA-X5.md`](./showcase_pr/ParticipantName-Project-AURA-X5.md) |
 | **Community (Advocator)** | External Content Plan (9+ technical posts & videos) | [`docs/ADVOCATOR_CONTENT_PLAN.md`](./docs/ADVOCATOR_CONTENT_PLAN.md) |
+| **Camera Face Follow** | 自动人脸跟随（YB-MEV04 有线 UART 摄像头 → 画面旋转/倾斜一键摆正 → YuNet → 视觉闭环舵机），已上线 `http://<RDK>:18080/face_follow.html` | [`docs/FACE_FOLLOW.md`](./docs/FACE_FOLLOW.md) · [`firmware/face_follow/`](./firmware/face_follow/) · [`scripts/deploy_face_follow.sh`](./scripts/deploy_face_follow.sh) |
+| **Camera Face Follow** | 早期实施计划（USB UVC 路线，已被有线 UART 实测路线取代） | [`docs/FACE_FOLLOW_IMPLEMENTATION_PLAN.md`](./docs/FACE_FOLLOW_IMPLEMENTATION_PLAN.md) |
 
 ---
 

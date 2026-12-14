@@ -88,7 +88,9 @@
       "ec11_sw_pin": 16,
       "privacy_sense_pin": 29,
       "buzzer_pwm_pin": 31,
-      "fan_pwm_pin": 32,
+      "servo_pwm_pin": 32,
+      "fan_pwm_pin": null,
+      "fan_pwm_note": "board pin 32 is owned by the pan servo (50 Hz). Fan PWM stays unassigned until a non-conflicting pin is wired; set AURA_FAN_PWM_PIN to enable it.",
       "ws2812_data_pin": 33,
       "status_led_pin": 36
     }

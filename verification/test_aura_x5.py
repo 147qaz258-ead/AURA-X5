@@ -143,11 +143,20 @@ class TestAuraX5System(unittest.TestCase):
         self.assertEqual(release_report(), b"\x00" * 8)
 
     def test_hdmi_v2_ui_offline_self_contained(self):
-        html = (ROOT / "ui_web" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("auraCanvas", html)
-        self.assertIn("ws://${host}:8765", html)
-        self.assertNotIn("https://", html)
-        self.assertNotIn("http://", html)
+        ui = ROOT / "ui_web"
+        html = (ui / "index.html").read_text(encoding="utf-8")
+        scenes = (ui / "scenes.js").read_text(encoding="utf-8")
+        self.assertIn('id="stage"', html)
+        self.assertIn('id="month-days"', html)
+        self.assertIn('src="scenes.js?', html)
+        self.assertIn(":8765", scenes)
+        for source in ("index.html", "scenes.css", "scenes.js", "calendar.js"):
+            content = (ui / source).read_text(encoding="utf-8")
+            self.assertNotIn("https://", content)
+            self.assertNotIn("http://", content)
+        for persona in ("chatgpt", "deepseek", "gemini"):
+            self.assertTrue((ui / "assets" / "pets" / persona / "walking.webp").is_file())
+            self.assertTrue((ui / "assets" / "pets" / persona / "pulling.webp").is_file())
         import firmware.hdmi_server as hs  # noqa: F401
         self.assertEqual(hs.state_dict["status_banner"], "STANDBY")
 
@@ -301,6 +310,286 @@ class TestAuraX5System(unittest.TestCase):
             "v5_rear_door",
         ):
             self.assertTrue(data[part_name]["watertight"], f"{part_name} is not watertight")
+
+    def test_vlm_vision_privacy_firewall_and_json_contract(self):
+        from host.vlm_vision import VLMVisionClient, is_sensitive_window
+
+        called = []
+
+        def fake_transport(url, headers, payload, timeout):
+            called.append((url, headers, payload))
+            return {
+                "choices": [{
+                    "message": {
+                        "content": '```json\n{"scene":"debugging","title":"发现构建报错","summary":"缺少 numpy 依赖","memory_note":"Python 环境缺少 numpy","proactive_action":{"action_type":"copy_clipboard","label":"复制命令","clipboard_text":"pip install numpy"},"pet_mood":"thinking","dispatch_to_dsh":true,"dsh_task_prompt":"检查依赖并修复"}\n```'
+                    }
+                }]
+            }
+
+        client = VLMVisionClient(api_key="test-key-only", transport=fake_transport)
+        # Sensitive window must be blocked locally with ZERO external API calls
+        self.assertTrue(is_sensitive_window("1Password - Vault"))
+        blocked = client.analyze_screen("1Password - Vault", image_b64="ZmFrZQ==")
+        self.assertTrue(blocked.privacy_blocked)
+        self.assertEqual(blocked.pet_mood, "privacy")
+        self.assertEqual(len(called), 0)
+
+        # Normal window calls VLM and parses fenced JSON cleanly
+        res = client.analyze_screen("VSCode - main.py", image_b64="ZmFrZQ==", diff_ratio=0.12)
+        self.assertFalse(res.privacy_blocked)
+        self.assertEqual(res.scene, "debugging")
+        self.assertEqual(res.proactive_action.action_type, "copy_clipboard")
+        self.assertEqual(res.proactive_action.clipboard_text, "pip install numpy")
+        self.assertTrue(res.dispatch_to_dsh)
+        self.assertEqual(len(called), 1)
+        self.assertEqual(called[0][2]["model"], "glm-4v-flash")
+
+    def test_memory_store_sqlite_and_daily_markdown(self):
+        from host.memory_store import MemoryStore
+
+        with tempfile.TemporaryDirectory() as td:
+            store = MemoryStore(Path(td))
+            rec = store.add_memory(
+                scene="coding",
+                window_title="VSCode - aura_x5",
+                agent="编程助手",
+                title="完成 VLM 读图模块",
+                summary="接入智谱 glm-4v-flash 并启用隐私防火墙",
+                memory_note="完成 Phase 1 视觉模块",
+                tags="phase1,vlm",
+            )
+            self.assertGreater(rec.id, 0)
+            hits = store.search(query="智谱", scene="coding")
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(hits[0].title, "完成 VLM 读图模块")
+            md = store.get_daily_markdown(rec.date_str)
+            self.assertIn("完成 VLM 读图模块", md)
+            st = store.stats()
+            self.assertEqual(st["total"], 1)
+
+    def test_phase3_pose_clip_voice_and_llm_router(self):
+        from firmware.bpu_pose_clip import CLIPMemoryIndex, PoseTracker
+        from firmware.local_llm_router import HobotLlamaClient, IntentRouter
+        from firmware.voice_engine import parse_sensevoice_output
+
+        # 1. PoseTracker: head tracking, slouch alert, wave gesture
+        tracker = PoseTracker(slouch_alert_sec=10.0)
+        kps_slouch_wave = [[0.0, 0.0, 0.0]] * 17
+        kps_slouch_wave[0] = [500.0, 245.0, 0.9]   # nose right & close to shoulder y=250
+        kps_slouch_wave[5] = [440.0, 250.0, 0.9]   # left shoulder
+        kps_slouch_wave[6] = [560.0, 250.0, 0.9]   # right shoulder
+        kps_slouch_wave[10] = [560.0, 180.0, 0.9]  # right wrist raised above shoulder
+        obs1 = tracker.analyze_keypoints(kps_slouch_wave, 640, 480, now_ts=100.0)
+        self.assertTrue(obs1.person_detected)
+        self.assertTrue(obs1.slouching)
+        self.assertTrue(obs1.waving)
+        self.assertFalse(obs1.posture_alert)
+        self.assertGreaterEqual(obs1.suggested_turntable_deg, 30)
+        self.assertLessEqual(obs1.suggested_turntable_deg, 150)
+        obs2 = tracker.analyze_keypoints(kps_slouch_wave, 640, 480, now_ts=112.0)
+        self.assertTrue(obs2.posture_alert)
+
+        # 2. CLIP 512-dim vector retrieval
+        idx = CLIPMemoryIndex(dim=4)
+        idx.add_embedding("m1", [1.0, 0.0, 0.0, 0.0], label="coding")
+        idx.add_embedding("m2", [0.0, 1.0, 0.0, 0.0], label="reading")
+        hits = idx.search_by_vector([0.9, 0.1, 0.0, 0.0], top_k=1)
+        self.assertEqual(hits[0].item_id, "m1")
+
+        # 3. SenseVoice emotion parsing
+        vt = parse_sensevoice_output("<|zh|><|HAPPY|><|Speech|>今天代码一次通过啦")
+        self.assertEqual(vt.language, "zh")
+        self.assertEqual(vt.emotion, "happy")
+        self.assertEqual(vt.pet_mood, "happy")
+        self.assertEqual(vt.clean_text, "今天代码一次通过啦")
+
+        # 4. Local LLM router & client
+        router = IntentRouter()
+        self.assertEqual(router.route("帮我记一下密码").target, "local_privacy")
+        self.assertEqual(router.route("帮我修复代码报错并跑测试").target, "cloud_dsh")
+        self.assertEqual(router.route("早安呀小鲸鱼").target, "local_fast")
+
+        llm = HobotLlamaClient(transport=lambda u, h, p, t: {"choices": [{"message": {"content": "早安主人！"}}]})
+        self.assertEqual(llm.chat("早安"), "早安主人！")
+
+    def test_dsh_providers_and_rdk_bridge_no_hardcoded_keys(self):
+        repo_root = ROOT.parent
+        providers_yml = (repo_root / "apps" / "dsh-profile" / "providers.patch.yml").read_text(encoding="utf-8")
+        self.assertIn("zhipu:", providers_yml)
+        self.assertIn("apiKeyEnv: ZHIPU_API_KEY", providers_yml)
+        self.assertIn("glm-4v-flash", providers_yml)
+
+        bridge_dir = repo_root / "plugins" / "aura-rdk-bridge"
+        for fname in ("package.json", "cordis.patch.yml", "index.js"):
+            p = bridge_dir / fname
+            self.assertTrue(p.exists(), f"Missing {p}")
+        bridge_js = (bridge_dir / "index.js").read_text(encoding="utf-8")
+        for tool_name in (
+            "aura_push_card",
+            "aura_set_pet_state",
+            "aura_inspect_screen_vlm",
+            "aura_record_memory",
+            "aura_sync_taskboard",
+            "aura_request_safe_exec",
+        ):
+            self.assertIn(tool_name, bridge_js)
+
+    def test_active_watch_policy_multimonitor_and_static_dwell(self):
+        from host.pc_live_agent import ActiveWatchPolicy
+
+        policy = ActiveWatchPolicy(dwell_interval_sec=90.0)
+        # 1. Immediate initial baseline on connect
+        self.assertEqual(
+            policy.decide_trigger(has_pixel_diff=False, window_title="Paper.pdf", monitor_rect=(0, 0, 1920, 1080), now_ts=100.0),
+            "initial_baseline",
+        )
+        # 2. Static same window/monitor within 90s -> no spam
+        self.assertIsNone(
+            policy.decide_trigger(has_pixel_diff=False, window_title="Paper.pdf", monitor_rect=(0, 0, 1920, 1080), now_ts=130.0)
+        )
+        # 3. Switching to second monitor even with same title -> immediate trigger
+        self.assertEqual(
+            policy.decide_trigger(has_pixel_diff=False, window_title="Paper.pdf", monitor_rect=(1920, 0, 3840, 1080), now_ts=135.0),
+            "window_or_monitor_switch",
+        )
+        # 4. Remaining completely still for >= 90s -> static_dwell periodic check
+        self.assertEqual(
+            policy.decide_trigger(has_pixel_diff=False, window_title="Paper.pdf", monitor_rect=(1920, 0, 3840, 1080), now_ts=226.0),
+            "static_dwell",
+        )
+
+    def test_milestone2_and_4_calendar_input_obsidian_and_aura_v2_assets(self):
+        from host.calendar_bridge import CalendarBridge, extract_schedule_from_text
+        from host.input_executor import SafeDesktopInputExecutor
+        from host.obsidian_bridge import ObsidianBridge
+
+        # 1. Schedule extraction + SQLite calendar store
+        cand = extract_schedule_from_text("明天下午3点半开会评审 AURA-X5 架构")
+        self.assertIsNotNone(cand)
+        self.assertEqual(cand["start_time"], "15:30")
+        with tempfile.TemporaryDirectory() as td:
+            db_file = Path(td) / "cal.db"
+            # Default read-only mode refuses writes to the deprecated store
+            ro_missing = CalendarBridge(db_file)
+            self.assertEqual(ro_missing.list_upcoming(), [])
+            with self.assertRaises(PermissionError):
+                ro_missing.add_event(date="2026-12-15", start_time="10:00", title="禁止写入")
+
+            # Explicit legacy fixture construction + read-only candidate deduplication export
+            cal = CalendarBridge(db_file, seed_from_desktop_console=False, read_only=False)
+            ev = cal.add_event(
+                date=cand["date"],
+                start_time=cand["start_time"],
+                title=cand["title"],
+                summary=cand["summary"],
+                review_state="pending_review",
+            )
+            self.assertTrue(cal.set_review_state(ev.id, "confirmed"))
+            upcoming = cal.list_upcoming(from_date="2020-01-01")
+            self.assertEqual(len(upcoming), 1)
+            self.assertEqual(upcoming[0].review_state, "confirmed")
+            historical = cal.add_event(date="2019-12-01", start_time="08:30", title="早会", summary="日程归档")
+            rejected = cal.add_event(date="2019-12-01", start_time="08:00", title="取消", summary="取消的安排")
+            cal.set_review_state(rejected.id, "rejected")
+            self.assertEqual([row.id for row in cal.list_month("2019-12")], [historical.id])
+            self.assertEqual(cal.list_month("2019-11"), [])
+            self.assertEqual(cal.list_month("2019-13"), [])
+
+            ro = CalendarBridge(db_file)
+            report = ro.export_import_candidates(
+                existing_official_events=[{"date": "2019-12-01", "start_time": "08:30", "title": "早会"}]
+            )
+            self.assertEqual(report["total"], 2)
+            self.assertEqual(len(report["duplicates"]), 1)
+            self.assertEqual(len(report["new_candidates"]), 1)
+            self.assertEqual(report["new_candidates"][0]["legacy_id"], ev.id)
+
+            # 2. Obsidian vault write & search
+            ob = ObsidianBridge(Path(td) / "vault")
+            (Path(td) / "vault").mkdir(parents=True, exist_ok=True)
+            note = ob.append_daily_note(title="AURA 架构评审", body="完成 1/3+2/3 物理演出重构", project="AURA-X5")
+            self.assertTrue(note.exists())
+            hits = ob.search_notes("物理演出")
+            self.assertEqual(len(hits), 1)
+
+        # 3. Safe input executor approval + bounds + kill-switch enforcement
+        exec_ = SafeDesktopInputExecutor(dry_run=True)
+        self.assertFalse(exec_.execute_hotkey("ctrl_s", approved=False).ok)
+        self.assertTrue(exec_.execute_hotkey("ctrl_s", approved=True).ok)
+        self.assertFalse(exec_.click_point(99999, 99999, approved=True).ok)
+        self.assertTrue(exec_.click_point(100, 100, approved=True).ok)
+        exec_.trigger_kill_switch()
+        self.assertFalse(exec_.execute_hotkey("ctrl_s", approved=True).ok)
+
+        # 4. Verify all 6 generated aura_v2 mascot PNG assets exist
+        v2_dir = ROOT / "ui_web" / "assets" / "pets" / "aura_v2"
+        for fname in ("idle.png", "peeking.png", "privacy.png", "pulling.png", "calendar_run.png", "working_happy.png"):
+            p = v2_dir / fname
+            self.assertTrue(p.exists() and p.stat().st_size > 10_000, f"Missing or invalid sprite: {p}")
+
+    def test_milestone5_ai_chat_archive_and_local_hub_state(self):
+        from host.ai_chat_archive import import_ai_chat_archive
+        from host.local_hub import LocalAuraHubState
+        from host.memory_store import MemoryStore
+        from host.obsidian_bridge import ObsidianBridge
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            # 1. ChatGPT mapping-format export + DeepSeek generic format
+            chatgpt_export = td_path / "conversations.json"
+            chatgpt_export.write_text(json.dumps([
+                {
+                    "title": "RDK X5 架构讨论",
+                    "create_time": 1765296000,
+                    "mapping": {
+                        "n1": {"message": {"author": {"role": "user"}, "create_time": 1, "content": {"parts": ["如何设计具身能力插件？"]}}},
+                        "n2": {"message": {"author": {"role": "assistant"}, "create_time": 2, "content": {"parts": ["使用 CapabilityRegistry 统一软硬件能力。"]}}},
+                    },
+                }
+            ], ensure_ascii=False), encoding="utf-8")
+
+            vault = td_path / "vault"
+            vault.mkdir()
+            mem = MemoryStore(td_path / "mem")
+            ob = ObsidianBridge(vault)
+            res = import_ai_chat_archive(chatgpt_export, memory_store=mem, obsidian_bridge=ob)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["imported_count"], 1)
+            self.assertEqual(res["obsidian_exported"], 1)
+            self.assertTrue(Path(res["obsidian_files"][0]).exists())
+            self.assertEqual(len(mem.search(query="RDK X5")), 1)
+
+            # 2. LocalAuraHubState schedule candidate extraction (never writes deprecated SQLite)
+            hub = LocalAuraHubState(memory_dir=td_path / "hub_mem", calendar_db=td_path / "hub_cal.db")
+            ev = hub.add_calendar_from_text("明天下午4点半跟进 AURA 演示")
+            self.assertEqual(ev["start_time"], "16:30")
+            self.assertFalse(ev["official_written"])
+            self.assertTrue(ev["review_required"])
+            self.assertFalse((td_path / "hub_cal.db").exists())
+            self.assertEqual(hub.state["active_skit"], "calendar_deliver")
+            self.assertGreaterEqual(hub.state["skit_nonce"], 1)
+
+    def test_edge_ocr_reviewer_and_obsidian_locator(self):
+        from firmware.edge_ocr_reviewer import EdgeOCRReviewer
+        from host.obsidian_bridge import ObsidianBridge
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            rev = EdgeOCRReviewer(log_dir=td_path / "obs", enable_ocr=False)
+            rev.record_frame("VSCode - aura_x5", None, fallback_summary="排查 BPU 与 OCR 管线")
+            rev.record_frame("Personal Timeline 日历", None, fallback_summary="整理本周截止日程")
+            report = rev.build_daily_review()
+            self.assertEqual(report["total_observations"], 2)
+            self.assertIn("0 云端费用", report["review_text"])
+            self.assertEqual(len(report["highlights"]), 2)
+
+            vault = td_path / "vault"
+            (vault / "Projects").mkdir(parents=True)
+            (vault / "Projects" / "AURA_Plan.md").write_text("# AURA", encoding="utf-8")
+            ob = ObsidianBridge(vault)
+            locs = ob.locate_files("aura")
+            self.assertEqual(len(locs), 1)
+            self.assertTrue(locs[0]["rel_path"].endswith("AURA_Plan.md"))
 
 
 if __name__ == "__main__":

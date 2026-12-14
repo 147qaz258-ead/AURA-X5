@@ -1,9 +1,10 @@
-# Python
+# Python & Node
 __pycache__/
 *.py[cod]
 *.so
 .venv/
 venv/
+node_modules/
 
 # ROS 2 build artifacts
 ros2_ws/build/
@@ -18,11 +19,16 @@ ros2_ws/log/
 secrets/
 
 # Local runtime logs & large raw recordings
+logs/
 logs/*.jsonl
 logs/*.log
 *.mp4
 *.mov
 *.mkv
+models/*.onnx
+models/*.bin
+models/*.gguf
+.pytest_cache/
 
 # OS files
 Thumbs.db

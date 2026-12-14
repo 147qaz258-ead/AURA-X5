@@ -12,6 +12,7 @@ class ProposalState(str, Enum):
     APPROVED = "approved"
     EXECUTED = "executed"
     REJECTED = "rejected"
+    FAILED = "failed"
     ABORTED_BY_KILL_SWITCH = "aborted_by_kill_switch"
 
 
@@ -37,6 +38,11 @@ class SafetyGatedAgentCore:
 
     def submit_proposal(self, proposal: ActionProposal) -> None:
         self.queue.append(proposal)
+
+    def replace_displayed(self, proposal: ActionProposal) -> None:
+        """Single-card HDMI UI. The rotary UI still uses the full queue."""
+        self.queue[:] = [proposal]
+        self.active_index = 0
 
     def current_proposal(self) -> Optional[ActionProposal]:
         pending = [p for p in self.queue if p.state == ProposalState.PENDING_APPROVAL]
@@ -75,7 +81,15 @@ class SafetyGatedAgentCore:
         if prop is None:
             return None
         prop.state = ProposalState.APPROVED
-        self._execute_hid_actions(prop)
+        try:
+            if prop.hid_actions:
+                self._execute_hid_actions(prop)
+        except (OSError, RuntimeError, TypeError, ValueError):
+            if prop.state == ProposalState.APPROVED:
+                prop.state = ProposalState.FAILED
+            raise
+        if self.kill_latched or prop.state != ProposalState.APPROVED:
+            raise RuntimeError("Approval interrupted")
         prop.state = ProposalState.EXECUTED
         return prop
 

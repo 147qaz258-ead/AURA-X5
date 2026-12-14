@@ -1,8 +1,8 @@
 # 发帖速查表（封面图 + 内文插图 + 标题 + 标签）
 
-> 所有 `01_*.md` ~ `09_*.md` 正文内部已经**彻底清理完毕**（无任何“删除提示”、无失效相对路径、无平台不兼容 Mermaid），现在每篇文章都可以直接 **Ctrl+A 全选 → Ctrl+C → Ctrl+V 粘贴即发**！
+> `01_*.md` ~ `11_*.md` 正文均已整理。封面图和内文插图按各篇条目准备；未实际生成的封面会明确标记为“待制作”，不把占位图当成已完成素材。
 >
-> 下面是每篇发帖时在平台后台需要填写的**标题**、**封面图**和**可选内文插图**路径：
+> 发布前请将需要的内文图片上传到对应平台，并在后台填写标题、标签；发布后补充公开链接和真实阅读数据。
 
 ---
 
@@ -71,3 +71,16 @@
 - **标题**：`D-Robotics RDK X5 副屏交互的双重演进：/dev/mem 寄存器级 C 驱动 3.5 寸屏 vs 零依赖 60 FPS HDMI Web 终端`
 - **封面图**：`aura_x5/docs/advocator_posts/covers/cover_09_c_driver_vs_60fps_hdmi.jpg`
 - **CSDN 后台标签**：`c语言`、`linux`、`嵌入式`、`前端`、`开源`
+
+## 10 — USB-UART 摄像头接入 Linux
+- **文章文件**：`aura_x5/docs/advocator_posts/10_usb_uart_camera_stream_rdk_x5.md`
+- **标题**：`插上摄像头却找不到 /dev/video0？我在 D-Robotics RDK X5 上跑通 USB-UART 实时图像流`
+- **封面图**：待制作（建议主视觉：USB 枚举 → /dev/ttyUSB0 → WHCM → JPEG → MJPEG 浏览器）
+- **可选内文拖入插图**：`aura_x5/docs/evidence/camera/whcm_frame_sample_320x240.jpg`（PC 串口交叉验证样帧；不要标成 RDK X5 当前实时截图）
+- **CSDN 后台标签**：`linux`、`usb`、`uart`、`python`、`嵌入式`、`计算机视觉`
+
+## 11 — 无位置反馈舵机的视觉闭环人脸跟随
+- **文章文件**：`aura_x5/docs/advocator_posts/11_visual_servo_face_follow_rdk_x5.md`
+- **标题**：`舵机不回传角度，机器人怎么知道该往哪转？我在 D-Robotics RDK X5 上做视觉闭环人脸跟随`
+- **封面图**：待制作（建议主视觉：摄像头人脸框 → 中心偏差 → 增量控制 → PWM 舵机 → 新画面反馈）
+- **CSDN 后台标签**：`机器人`、`计算机视觉`、`人脸检测`、`视觉伺服`、`PWM`、`OpenCV`、`嵌入式`

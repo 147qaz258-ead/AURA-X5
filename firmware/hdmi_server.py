@@ -1,27 +1,40 @@
-"""AURA-X5 V3 HDMI Edition: 60 FPS Web UI Server + WebSocket + Real NV12 BPU + Bidirectional PC Control.
-Serves aura_x5/ui_web/index.html on http://0.0.0.0:8080 and WebSocket on ws://0.0.0.0:8765.
-Supports 7.0" (800x480) capacitive touch and bidirectional PC-screen proactive workflows.
+"""AURA-X5 V3 HDMI Edition:
+60 FPS Web UI Server + WebSocket + Real NV12 BPU + Paired Proposal/Calendar Host.
+Serves aura_x5/ui_web/index.html on http://0.0.0.0:18080 (fallback 8080/18081)
+and WebSocket on ws://0.0.0.0:8765.
 """
 import asyncio
-import base64
-from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-import io
 import json
+import os
 from pathlib import Path
+import secrets
 import sys
 import threading
 import time
-import numpy as np
-from PIL import Image
 import websockets
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "firmware"))
 from agent_core import ActionProposal, SafetyGatedAgentCore
 from bpu_vision import BPUUnavailableError, RDKX5BPUService
+from calendar_sync import CalendarHTTP, CalendarSync
+from character_director import CharacterDirector, VoiceControlClient
+from edge_ocr_reviewer import EdgeOCRReviewer
+from face_follow import FaceFollowHTTP, FaceFollowService, ServoController
+from hub_actions import apply_turntable_action, create_hub_capability_registry, dispatch_voice_http, execute_hub_action
+from kiosk_state import (
+    append_history as _append_history, append_memory as _append_memory, apply_proactive_notice,
+    build_initial_state, decide_displayed, display_proposal, has_pending_proposal, is_local_kiosk_ws,
+    is_private_client_ip, is_same_origin_local_request, project_paired_proposal, read_soc_temp_c,
+    sanitize_state_for_client,
+)
+from paired_bridge import PairedBridgeHTTP, PairedBridgeService
+from proposal_rpc import ProposalHTTP, ProposalService
+from screen_ocr import MAX_REQUEST_BYTES, ScreenOCRProcessor
 from sensor_hub import probe_connected_hardware
-from turntable_controller import TurntableController
+from turntable_controller import NativePWMBackend, TurntableController
+from ws_protocol import handle_ws_message
 
 UI_DIR = ROOT / "ui_web"
 CANDIDATE_BPU_MODELS = (
@@ -31,87 +44,381 @@ CANDIDATE_BPU_MODELS = (
 )
 CLIENTS = set()
 core = SafetyGatedAgentCore()
-turntable = TurntableController()
+turntable = TurntableController(native_backend=NativePWMBackend())
+# Single servo owner. Manual web control, agent gestures and face-follow share it.
+servo_owner = ServoController(turntable, blocked=lambda: core.kill_latched)
+follow_service = FaceFollowService(servo_owner)
+ocr_reviewer = EdgeOCRReviewer()
+screen_ocr_processor = ScreenOCRProcessor()
+voice_client = VoiceControlClient()
+MAIN_LOOP = None
+ACTIVE_PROPOSALS: ProposalService | None = None
+_VOICE_LOOK_TEMP_FOLLOW = False
+_VOICE_LOOK_UNTIL = 0.0
+
+
+def _schedule_coro(coro):
+    if MAIN_LOOP is not None and MAIN_LOOP.is_running():
+        asyncio.run_coroutine_threadsafe(coro, MAIN_LOOP)
+    else:
+        coro.close()
+
+
+def _sync_turntable_state() -> None:
+    state_dict["turntable_angle"] = servo_owner.angle
+    state_dict["turntable_connected"] = servo_owner.available
+    state_dict["turntable_status"] = servo_owner.status()
+
+
+def _sync_character_state(snap: dict | None = None) -> None:
+    c_snap = snap or director.snapshot()
+    state_dict["character"] = c_snap
+    state_dict["pet_mood"] = c_snap.get("pet_mood", state_dict.get("pet_mood", "idle"))
+    state_dict["voice"] = c_snap.get("voice", {})
+    state_dict["gesture"] = c_snap.get("gesture", {})
+    edge = dict(state_dict.get("edge_ai", {}))
+    edge["local_llm_ready"] = bool(c_snap.get("voice", {}).get("online", False))
+    state_dict["edge_ai"] = edge
+    _sync_turntable_state()
+
+
+def _on_director_change(snap: dict) -> None:
+    _sync_character_state(snap)
+    _schedule_coro(broadcast_state())
+
+
+def _on_director_ui_effect(msg: dict) -> None:
+    _schedule_coro(broadcast_json(msg))
+
+
+director = CharacterDirector(
+    servo_owner=servo_owner,
+    voice_client=voice_client,
+    on_change=_on_director_change,
+    on_ui_effect=_on_director_ui_effect,
+)
 
 bpu = None
 active_model_path = None
-for candidate in CANDIDATE_BPU_MODELS:
-    if Path(candidate).exists():
-        try:
-            bpu = RDKX5BPUService(candidate)
-            active_model_path = Path(candidate).name
-            break
-        except BPUUnavailableError:
-            continue
-
-state_dict = {
-    "type": "ui_state",
-    "connected_pc": False,
-    "proposal_title": "早安~ 我已经准备好陪你工作啦",
-    "proposal_summary": "我会默默记住你今天在忙的事情，顺手帮你整理报错、保存进度、汇总页面要点，联通多个小助手一起替你分担。",
-    "action_type": "standby",
-    "window_title": "我的桌面",
-    "diff_pct": 0.0,
-    "evidence_frame_id": "idle",
-    "status_banner": "STANDBY",
-    "kill_latched": False,
-    "privacy_shield": False,
-    "bpu_model": active_model_path or "NONE",
-    "bpu_ms": None,
-    "bpu_fps": None,
-    "soc_temp_c": None,
-    "privacy_mic_on": None,
-    "user_present": None,
-    "preview_b64": None,
-    "history": [],
-    "memory_journal": [
-        {"time": time.strftime("%H:%M"), "agent": "记忆管家", "text": "桌面陪伴已上线，开始记录今日工作流"}
-    ],
-    "turntable_connected": turntable.is_connected,
-    "turntable_angle": turntable.target_angle,
-    "telemetry": probe_connected_hardware().to_dict(),
-}
 
 
-def read_soc_temp_c():
-    thermal_root = Path("/sys/class/thermal")
-    if not thermal_root.exists():
-        return None
-    temps = []
-    for zone in sorted(thermal_root.glob("thermal_zone*/temp")):
-        try:
-            v = int(zone.read_text(encoding="utf-8").strip())
-            if 0 < v < 150000:
-                temps.append(v / 1000.0)
-        except (OSError, ValueError):
-            continue
-    return round(max(temps), 1) if temps else None
+def ensure_hardware_ready() -> None:
+    """Probe optional onboard BPU runtime lazily instead of hard-failing at import time."""
+    global bpu, active_model_path
+    if bpu is not None:
+        return
+    for candidate in CANDIDATE_BPU_MODELS:
+        if Path(candidate).exists():
+            try:
+                bpu = RDKX5BPUService(candidate)
+                active_model_path = Path(candidate).name
+                state_dict["bpu_model"] = active_model_path
+                break
+            except BPUUnavailableError:
+                continue
+
+
+state_dict = build_initial_state(
+    active_model_path=active_model_path,
+    ocr_ready=ocr_reviewer.ocr_ready,
+    servo_owner=servo_owner,
+    telemetry_dict=probe_connected_hardware().to_dict(),
+    director_snap=director.snapshot(),
+)
+if os.environ.get("AURA_LAZY_HW_INIT", "0") != "1":
+    ensure_hardware_ready()
 
 
 def append_history(title: str, status: str) -> None:
-    stamp = time.strftime("%H:%M:%S")
-    hist = list(state_dict.get("history", []))
-    hist.insert(0, f"[{stamp}] {status}: {title[:36]}")
-    state_dict["history"] = hist[:4]
+    _append_history(state_dict, title, status)
 
 
-def append_memory(agent: str, text: str) -> None:
-    stamp = time.strftime("%H:%M")
-    journal = list(state_dict.get("memory_journal", []))
-    if journal and journal[0].get("text") == text:
+def append_memory(agent: str, text: str, scene: str = "general") -> None:
+    _append_memory(state_dict, agent, text, scene=scene)
+
+
+def _apply_turntable_action(cmd: str) -> None:
+    apply_turntable_action(
+        cmd,
+        director=director,
+        follow_service=follow_service,
+        servo_owner=servo_owner,
+        sync_turntable=_sync_turntable_state,
+    )
+
+
+def _has_pending_proposal() -> bool:
+    return has_pending_proposal(core, state_dict)
+
+
+def _local_kiosk(websocket) -> bool:
+    return is_local_kiosk_ws(websocket)
+
+
+def _display_proposal(prop, *, voice_task: bool = False, proposal_source: str = "ws_card"):
+    display_proposal(core, state_dict, prop, voice_task=voice_task, proposal_source=proposal_source)
+
+
+def _decide_displayed(decision, approval_id):
+    return decide_displayed(
+        core,
+        state_dict,
+        decision,
+        approval_id,
+        paired_proposals=ACTIVE_PROPOSALS,
+    )
+
+
+def _on_paired_proposal_update(proposal) -> None:
+    if project_paired_proposal(core, state_dict, proposal, ActionProposal):
+        _schedule_coro(broadcast_state())
+
+
+async def _offer_voice_task(prompt):
+    if core.kill_latched or state_dict["privacy_shield"]:
         return
-    journal.insert(0, {"time": stamp, "agent": agent, "text": text[:64]})
-    state_dict["memory_journal"] = journal[:8]
+    pid = "voice-" + secrets.token_hex(16)
+    _display_proposal(ActionProposal(pid, "交给 DSH 处理", prompt, [], pid), voice_task=True)
+    state_dict.update(action_type="dispatch_dsh", action_label="批准派发", evidence_frame_id=pid)
+    await broadcast_state()
 
 
-def start_http_server(port: int = 8080):
-    handler = partial(SimpleHTTPRequestHandler, directory=str(UI_DIR))
+def _clear_voice_temp_follow() -> None:
+    global _VOICE_LOOK_TEMP_FOLLOW
+    _VOICE_LOOK_TEMP_FOLLOW = False
+
+
+hub_capabilities = create_hub_capability_registry(
+    get_core=lambda: core,
+    state_dict=state_dict,
+    director=director,
+    follow_service=follow_service,
+    servo_owner=servo_owner,
+    voice_client=voice_client,
+    schedule_coro=_schedule_coro,
+    broadcast_json=lambda obj: broadcast_json(obj),
+    broadcast_state=lambda: broadcast_state(),
+    sync_character=_sync_character_state,
+    sync_turntable=_sync_turntable_state,
+    offer_voice_task=_offer_voice_task,
+    clear_voice_temp_follow=_clear_voice_temp_follow,
+)
+
+
+def _execute_hub_action(action: dict) -> dict:
+    return execute_hub_action(action, registry=hub_capabilities)
+
+
+def open_calendar():
+    return CalendarSync(os.environ.get("AURA_CALENDAR_DIR", Path.home() / ".local/state/aura_x5"))
+
+
+def start_http_server(port: int = 8080, *, calendar=None):
+    global ACTIVE_PROPOSALS
+    paired_calendar = calendar if calendar is not None else open_calendar()
+    paired_proposals = ProposalService(
+        paired_calendar,
+        lambda: state_dict["privacy_shield"] or core.kill_latched,
+        on_update=_on_paired_proposal_update,
+    )
+    ACTIVE_PROPOSALS = paired_proposals
+    bridge_service = PairedBridgeService(
+        paired_calendar, paired_proposals, state_dict=state_dict, core=core,
+        follow_service=follow_service, servo_owner=servo_owner, apply_turntable=_apply_turntable_action,
+        sync_turntable=_sync_turntable_state, append_history=append_history,
+        schedule_broadcast=lambda: _schedule_coro(broadcast_state()),
+    )
+
+    class AuraHTTPHandler(FaceFollowHTTP, PairedBridgeHTTP, ProposalHTTP, CalendarHTTP, SimpleHTTPRequestHandler):
+        calendar_sync = paired_calendar
+        proposals = paired_proposals
+        paired_bridge = bridge_service
+
+        def calendar_private(self):
+            return bool(state_dict["privacy_shield"])
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(UI_DIR), **kwargs)
+
+        def _send_json(self, obj: dict, status: int = 200):
+            raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            for k, v in (
+                ("Content-Type", "application/json; charset=utf-8"),
+                ("Access-Control-Allow-Origin", "*"),
+                ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
+                ("Access-Control-Allow-Headers", "Content-Type"),
+                ("Content-Length", str(len(raw))),
+            ):
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_OPTIONS(self):
+            self._send_json({"ok": True})
+
+        def _read_json_body(self, max_bytes: int = 32768) -> dict:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= size <= max_bytes:
+                raise ValueError("invalid content length")
+            if size == 0:
+                return {}
+            return json.loads(self.rfile.read(size).decode("utf-8"))
+
+        def _require_private_client(self) -> bool:
+            if is_private_client_ip(self.client_address[0]):
+                return True
+            self._send_json({"ok": False, "error": "Local network access required"}, 403)
+            return False
+
+        def do_POST(self):
+            if self._proposal_post() or self._bridge_post() or self.follow_post():
+                return
+            if self.path == "/api/event":
+                if not self._require_private_client():
+                    return
+                global _VOICE_LOOK_TEMP_FOLLOW, _VOICE_LOOK_UNTIL
+                try:
+                    ev = self._read_json_body()
+                    if str(ev.get("topic") or "") in ("voice.speech_start", "voice.transcript", "voice.wake"):
+                        if (not state_dict.get("privacy_shield") and not state_dict.get("kill_latched")
+                                and follow_service.camera.status().get("streaming")):
+                            if follow_service.mode == "idle":
+                                follow_service.set_mode("auto")
+                                _VOICE_LOOK_TEMP_FOLLOW = True
+                            if _VOICE_LOOK_TEMP_FOLLOW:
+                                _VOICE_LOOK_UNTIL = time.monotonic() + 28.0
+                    res = director.handle_event(ev, has_pending_proposal=_has_pending_proposal())
+                    for act in res.get("actions") or []:
+                        _execute_hub_action(act)
+                    if not res.get("lightweight"):
+                        _sync_character_state(res.get("snapshot"))
+                        _schedule_coro(broadcast_state())
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 400)
+                    return
+                self._send_json({"ok": True, "state": director.state})
+                return
+            if self.path == "/api/agent/action":
+                if not self._require_private_client():
+                    return
+                try:
+                    result = _execute_hub_action(self._read_json_body())
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 400)
+                    return
+                self._send_json(result, 200 if result.get("ok") else 400)
+                return
+            if self.path == "/api/character/state":
+                if not self._require_private_client():
+                    return
+                try:
+                    payload = self._read_json_body()
+                    snap = director.set_state(
+                        str(payload.get("state") or "IDLE"),
+                        reason=str(payload.get("reason") or "http_api"),
+                        hold_s=payload.get("hold_s"),
+                        line=str(payload.get("line") or ""),
+                    )
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 400)
+                    return
+                self._send_json({"ok": True, "character": snap})
+                return
+            if self.path == "/api/voice/control":
+                if not self._require_private_client():
+                    return
+                try:
+                    code, reply = dispatch_voice_http(
+                        self._read_json_body(),
+                        voice_client=voice_client,
+                        director=director,
+                        sync_character=_sync_character_state,
+                        schedule_broadcast=lambda: _schedule_coro(broadcast_state()),
+                    )
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 400)
+                    return
+                self._send_json(reply, code)
+                return
+            if self.path == "/api/servo/manual":
+                if not is_same_origin_local_request(
+                    self.client_address[0],
+                    self.headers.get("Host", ""),
+                    self.headers.get("Origin", ""),
+                    self.headers.get("Sec-Fetch-Site", ""),
+                ) or not self.headers.get("Origin", ""):
+                    self._send_json({"ok": False, "error": "Use the RDK page from the same local network"}, 403)
+                    return
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if not 1 <= size <= 512 or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                        raise ValueError("Invalid request")
+                    self.connection.settimeout(3)
+                    raw = self.rfile.read(size)
+                    if len(raw) != size:
+                        raise ValueError("Incomplete request")
+                    code, reply = follow_service.manual(json.loads(raw))
+                    _sync_turntable_state()
+                except (ValueError, OSError):
+                    self._send_json({"ok": False, "error": "Invalid request"}, 400)
+                    return
+                self._send_json(reply, code)
+                return
+            if self.path != "/api/screen-ocr":
+                super().do_POST()
+                return
+            if self.calendar_sync.cipher is None or not ocr_reviewer.ocr_ready:
+                self._calendar_reply(503)
+                return
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 36 <= size <= MAX_REQUEST_BYTES or self.headers.get("Content-Type") != "application/octet-stream":
+                    raise ValueError("invalid request")
+                self.connection.settimeout(8)
+                envelope = self.rfile.read(size)
+                if len(envelope) != size:
+                    raise ValueError("incomplete request")
+                reply = screen_ocr_processor.process(envelope, self.calendar_sync.cipher, ocr_reviewer)
+            except (ValueError, TimeoutError, OverflowError):
+                self._calendar_reply(400)
+            except OSError:
+                self._calendar_reply(503)
+            except Exception as error:
+                print(f"Screen OCR failed: {type(error).__name__}", flush=True)
+                self._calendar_reply(500)
+            else:
+                self._calendar_reply(200, reply, "application/octet-stream")
+
+        def do_GET(self):
+            if self.follow_get() or self._calendar_get():
+                return
+            if self.path.startswith("/api/status"):
+                state_dict["soc_temp_c"] = read_soc_temp_c()
+                _sync_character_state()
+                state_dict["face_follow"] = follow_service.status()
+                safe_state = sanitize_state_for_client(
+                    state_dict, is_local_kiosk=(self.client_address[0] == "127.0.0.1")
+                )
+                self._send_json({"ok": True, "state": safe_state})
+                return
+            if self.path.startswith("/api/character"):
+                return self._send_json({"ok": True, "character": director.snapshot()})
+            if self.path.startswith("/api/review"):
+                return self._send_json({"ok": True, "review": ocr_reviewer.build_daily_review()})
+            if self.path.startswith("/api/observations"):
+                return self._send_json({"ok": True, "observations": ocr_reviewer.load_observations(limit=30)})
+            if self.path.startswith("/api/capabilities"):
+                return self._send_json({"ok": True, "capabilities": hub_capabilities.list_capabilities(), "audit": hub_capabilities.recent_audit(20)})
+            super().do_GET()
+
+    AuraHTTPHandler.follow_service = follow_service
+
     for candidate_port in (port, 18080, 18081):
         try:
-            srv = ThreadingHTTPServer(("0.0.0.0", candidate_port), handler)
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
-            t.start()
-            return srv, candidate_port
+            srv = ThreadingHTTPServer(("0.0.0.0", candidate_port), AuraHTTPHandler)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            return srv, srv.server_port
         except OSError:
             continue
     raise OSError(f"Unable to bind HTTP UI server on ports {port}/18080/18081")
@@ -127,157 +434,113 @@ async def broadcast_json(obj: dict):
 async def broadcast_state():
     state_dict["soc_temp_c"] = read_soc_temp_c()
     state_dict["kill_latched"] = core.kill_latched
-    await broadcast_json(state_dict)
-
-
-async def broadcast_decision(decision: str, proposal_id: str = None, action_type: str = None):
-    await broadcast_json({
-        "type": "decision",
-        "decision": decision,
-        "proposal_id": proposal_id,
-        "action_type": action_type,
-    })
+    if not CLIENTS:
+        return
+    await asyncio.gather(
+        *(
+            c.send(
+                json.dumps(
+                    sanitize_state_for_client(state_dict, is_local_kiosk=_local_kiosk(c)),
+                    ensure_ascii=False,
+                )
+            )
+            for c in list(CLIENTS)
+        ),
+        return_exceptions=True,
+    )
 
 
 async def ws_handler(websocket):
+    remote = getattr(websocket, "remote_address", None)
+    if not remote or not is_private_client_ip(remote[0]):
+        await websocket.close(code=1008, reason="local network only")
+        return
     CLIENTS.add(websocket)
     state_dict["soc_temp_c"] = read_soc_temp_c()
-    await websocket.send(json.dumps(state_dict, ensure_ascii=False))
+    initial_view = sanitize_state_for_client(state_dict, is_local_kiosk=_local_kiosk(websocket))
+    await websocket.send(json.dumps(initial_view, ensure_ascii=False))
     try:
         async for raw in websocket:
-            data = json.loads(raw)
-            mtype = data.get("type")
-
-            if mtype == "host_heartbeat":
-                state_dict["connected_pc"] = True
-                state_dict["window_title"] = data.get("window_title", state_dict["window_title"])
-                state_dict["privacy_shield"] = bool(data.get("privacy_shield", False))
-                if data.get("preview_b64") and not state_dict["privacy_shield"]:
-                    state_dict["preview_b64"] = data["preview_b64"]
-                if state_dict["privacy_shield"]:
-                    state_dict["preview_b64"] = None
-                    state_dict["status_banner"] = "PRIVACY SHIELD"
-                    turntable.turn_away_privacy()
-                else:
-                    if turntable.target_angle == 145:
-                        turntable.face_user()
-                state_dict["turntable_angle"] = turntable.target_angle
-                state_dict["turntable_connected"] = turntable.is_connected
-                await broadcast_state()
-
-            elif mtype == "proactive_proposal":
-                if bpu is not None and data.get("thumb_b64"):
-                    raw_img = base64.b64decode(data["thumb_b64"])
-                    img = Image.open(io.BytesIO(raw_img)).convert("RGB")
-                    res = bpu.infer_rgb_array(np.asarray(img))
-                    state_dict["bpu_ms"] = res.latency_ms
-                    state_dict["bpu_fps"] = round(1000.0 / max(res.latency_ms, 0.1), 1)
-
-                state_dict["connected_pc"] = True
-                state_dict["privacy_shield"] = False
-                state_dict["proposal_title"] = data.get("title", "Proactive Suggestion")
-                state_dict["proposal_summary"] = data.get("summary", "")
-                state_dict["action_type"] = data.get("action_type", "notify_only")
-                state_dict["window_title"] = data.get("window_title", "Desktop")
-                state_dict["diff_pct"] = round(float(data.get("diff_ratio", 0.0)) * 100.0, 1)
-                state_dict["evidence_frame_id"] = data.get("evidence_frame_id", "-")
-                if data.get("preview_b64") or data.get("thumb_b64"):
-                    state_dict["preview_b64"] = data.get("preview_b64") or data.get("thumb_b64")
-                state_dict["status_banner"] = "PENDING APPROVAL"
-                agent_map = {
-                    "hid_ctrl_s": "编程助手",
-                    "inspect_error": "排错助手",
-                    "summarize_page": "速读秘书",
-                    "focus_break": "健康管家",
-                }
-                agent_name = agent_map.get(state_dict["action_type"], "记忆管家")
-                append_memory(agent_name, f"{state_dict['window_title'][:18]} · {state_dict['proposal_title'][:28]}")
-                prop = ActionProposal(
-                    proposal_id=state_dict["evidence_frame_id"],
-                    title=state_dict["proposal_title"],
-                    summary=state_dict["proposal_summary"],
-                    hid_actions=data.get("hid_actions", []),
-                    evidence_frame_id=state_dict["evidence_frame_id"],
-                )
-                core.submit_proposal(prop)
-                turntable.nod_notice()
-                state_dict["turntable_angle"] = turntable.target_angle
-                await broadcast_state()
-
-            elif mtype == "post_action_result":
-                verified = bool(data.get("post_action_verified"))
-                tag = "VERIFIED" if verified else "EXECUTED"
-                state_dict["status_banner"] = f"{tag} · POST-CHECK"
-                append_history(state_dict["proposal_title"], tag)
-                await broadcast_state()
-
-            elif mtype == "ui_decision":
-                dec = data.get("decision")
-                cur = core.current_proposal()
-                pid = cur.proposal_id if cur else state_dict["evidence_frame_id"]
-                atype = state_dict["action_type"]
-                if dec == "approve":
-                    try:
-                        core.approve_current("hdmi_local_confirm")
-                        state_dict["status_banner"] = "APPROVED · EXECUTING"
-                    except OSError:
-                        # No USB OTG /dev/hidg0 attached; allow networked PC host executor
-                        state_dict["status_banner"] = "APPROVED · PC EXEC"
-                    except RuntimeError as exc:
-                        state_dict["status_banner"] = f"BLOCKED ({type(exc).__name__})"
-                else:
-                    core.reject_current()
-                    state_dict["status_banner"] = "REJECTED"
-                    append_history(state_dict["proposal_title"], "REJECTED")
-                await broadcast_state()
-                await broadcast_decision(dec, pid, atype)
-
-            elif mtype == "ui_command":
-                cmd = data.get("command", "")
-                if cmd == "bpu_scan" and bpu is not None and state_dict.get("preview_b64"):
-                    raw_img = base64.b64decode(state_dict["preview_b64"])
-                    img = Image.open(io.BytesIO(raw_img)).convert("RGB")
-                    res = bpu.infer_rgb_array(np.asarray(img))
-                    state_dict["bpu_ms"] = res.latency_ms
-                    state_dict["bpu_fps"] = round(1000.0 / max(res.latency_ms, 0.1), 1)
-                    state_dict["status_banner"] = f"BPU SCAN {res.latency_ms}ms"
-                    await broadcast_state()
-                elif cmd in ("turntable_left", "turntable_right", "turntable_center", "turntable_nod", "turntable_privacy"):
-                    if cmd == "turntable_left":
-                        turntable.look_left()
-                    elif cmd == "turntable_right":
-                        turntable.look_right()
-                    elif cmd == "turntable_center":
-                        turntable.face_user()
-                    elif cmd == "turntable_nod":
-                        turntable.nod_notice()
-                    elif cmd == "turntable_privacy":
-                        turntable.turn_away_privacy()
-                    state_dict["turntable_angle"] = turntable.target_angle
-                    state_dict["turntable_connected"] = turntable.is_connected
-                    await broadcast_state()
-                else:
-                    await broadcast_json({"type": "host_command", "command": cmd})
-
-            elif mtype == "reset_kill_latch":
-                core.reset_kill_latch()
-                state_dict["status_banner"] = "STANDBY"
-                await broadcast_state()
+            await handle_ws_message(
+                websocket,
+                json.loads(raw),
+                core=core,
+                state_dict=state_dict,
+                bpu=bpu,
+                ocr_reviewer=ocr_reviewer,
+                director=director,
+                follow_service=follow_service,
+                servo_owner=servo_owner,
+                voice_client=voice_client,
+                local_kiosk=_local_kiosk,
+                display_proposal=_display_proposal,
+                decide_displayed=_decide_displayed,
+                apply_turntable=_apply_turntable_action,
+                sync_turntable=_sync_turntable_state,
+                sync_character=_sync_character_state,
+                append_history=append_history,
+                append_memory=append_memory,
+                broadcast_json=broadcast_json,
+                broadcast_state=broadcast_state,
+            )
     finally:
         CLIENTS.discard(websocket)
 
 
-async def telemetry_loop():
+async def telemetry_loop(calendar: CalendarSync):
+    global _VOICE_LOOK_TEMP_FOLLOW
+    tick_count = 0
     while True:
         await asyncio.sleep(3.0)
+        tick_count += 1
+        if _VOICE_LOOK_TEMP_FOLLOW and time.monotonic() >= _VOICE_LOOK_UNTIL:
+            _VOICE_LOOK_TEMP_FOLLOW = False
+            if follow_service.mode == "auto":
+                follow_service.set_mode("idle")
+                _sync_turntable_state()
+
+        f_status = follow_service.status()
+        state_dict["face_follow"] = f_status
+        if (f_status.get("camera") or {}).get("streaming"):
+            state_dict["user_present"] = bool((f_status.get("tracker") or {}).get("state") == "locked")
+        cal_events = calendar.status(private=bool(state_dict["privacy_shield"]))["events"]
+        vision_event = await asyncio.to_thread(
+            director.observe_vision,
+            f_status,
+            calendar_events=cal_events,
+            pc_connected=bool(state_dict.get("connected_pc")),
+            has_desktop_preview=bool(state_dict.get("preview_b64")),
+        )
+        nav = apply_proactive_notice(
+            core, state_dict, vision_event, banner="PROACTIVE VISION", agent="端侧视觉管家", scene="vision"
+        )
+        if nav:
+            await broadcast_json(nav)
+
+        reminder = await asyncio.to_thread(
+            director.tick,
+            calendar_events=cal_events if tick_count % 5 == 1 and not state_dict["privacy_shield"] else None,
+            pc_connected=bool(state_dict.get("connected_pc")),
+        )
+        apply_proactive_notice(
+            core, state_dict, reminder, banner="PROACTIVE REMINDER", agent="主动管家", scene="reminder"
+        )
+        _sync_character_state()
         await broadcast_state()
 
 
 async def main():
-    _, bound_http_port = start_http_server(18080)
+    global MAIN_LOOP
+    MAIN_LOOP = asyncio.get_running_loop()
+    ensure_hardware_ready()
+    calendar = open_calendar()
+    _, bound_http_port = start_http_server(18080, calendar=calendar)
+    if os.environ.get("AURA_ENABLE_FACE_FOLLOW", "1") == "1":
+        follow_service.start()
     print(f"AURA-X5 V3 HDMI UI: http://0.0.0.0:{bound_http_port} | WS: ws://0.0.0.0:8765 | BPU={active_model_path}")
+    print("Character Director active (8 states + voice/gesture/servo hub)", flush=True)
     async with websockets.serve(ws_handler, "0.0.0.0", 8765):
-        await telemetry_loop()
+        await telemetry_loop(calendar)
 
 
 if __name__ == "__main__":

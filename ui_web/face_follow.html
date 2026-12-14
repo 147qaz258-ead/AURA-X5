@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AURA-X5 · 人脸跟随</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10141b;color:#edf1f6;font:15px/1.6 "Microsoft YaHei",system-ui,sans-serif}
+main{max-width:1080px;margin:24px auto;padding:0 18px}
+h1{font-size:28px;margin:4px 0 2px}
+h2{font-size:16px;margin:0 0 12px;color:#cfd8e4}
+small,p{color:#aeb9c7}
+.panel{background:#1b222c;border:1px solid #303a48;border-radius:16px;padding:18px;margin:14px 0}
+.layout{display:grid;grid-template-columns:minmax(320px,1fr) minmax(300px,1fr);gap:14px}
+@media(max-width:860px){.layout{grid-template-columns:1fr}}
+.view{position:relative;background:#0b0e13;border:1px solid #303a48;border-radius:12px;overflow:hidden;aspect-ratio:4/3}
+.view img{width:100%;height:100%;object-fit:contain;display:block}
+.badge{position:absolute;left:10px;top:10px;padding:3px 10px;border-radius:999px;font-size:12px;background:#000a;color:#8ff}
+.badge.lost{color:#ffb37a}
+.badge.off{color:#9aa5b4}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px}
+.metric{background:#131923;padding:12px;border-radius:10px}
+.metric small{display:block;font-size:12px}
+.metric strong{font-size:17px;font-family:ui-monospace,Consolas,monospace}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button{font:inherit;border:1px solid #3a4656;border-radius:8px;padding:9px 14px;color:#edf1f6;background:#26313f;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+button.primary{background:#a7e3cf;color:#102820;border-color:#a7e3cf}
+button.active{background:#3d6b5c;border-color:#5b9c86}
+label{display:block;margin:10px 0 4px;color:#aeb9c7;font-size:13px}
+input[type=range]{width:100%;accent-color:#a7e3cf}
+.mono{font-family:ui-monospace,Consolas,monospace}
+.warn{color:#ffb37a}
+.ok{color:#8ff}
+#log{white-space:pre-wrap;max-height:150px;overflow:auto;color:#a7e3cf;font-size:12px;background:#131923;border-radius:8px;padding:10px;margin-top:10px}
+a{color:#a7e3cf}
+</style></head><body><main>
+<small>AURA-X5 / 视觉跟随</small>
+<h1>人脸跟随控制台</h1>
+<p>YB-MEV04 有线 UART 摄像头 → YuNet 人脸检测 → 目标锁定 → 舵机视觉闭环。全部为真实硬件数据。<a href="/index.html">← 返回主控制台</a></p>
+
+<div class="layout">
+  <section class="panel">
+    <h2>实时画面</h2>
+    <div class="view">
+      <img id="view" src="/follow/stream" alt="实时画面">
+      <span class="badge off" id="badge">连接中…</span>
+    </div>
+    <p class="mono" id="viewinfo" style="font-size:12px;margin:8px 0 0">—</p>
+  </section>
+
+  <section class="panel">
+    <h2>控制信息</h2>
+    <div class="grid">
+      <div class="metric"><small>人脸中心 (x, y)</small><strong id="mFace">—</strong></div>
+      <div class="metric"><small>当前偏差</small><strong id="mOffset">—</strong></div>
+      <div class="metric"><small>舵机目标角度</small><strong id="mAngle">—</strong></div>
+      <div class="metric"><small>舵机控制状态</small><strong id="mCtrl">—</strong></div>
+      <div class="metric"><small>摄像头帧率</small><strong id="mFps">—</strong></div>
+      <div class="metric"><small>视频延迟</small><strong id="mLat">—</strong></div>
+      <div class="metric"><small>目标是否丢失</small><strong id="mLost">—</strong></div>
+      <div class="metric"><small>跟踪状态</small><strong id="mTrack">—</strong></div>
+    </div>
+    <p class="mono" id="camline" style="font-size:12px;margin:12px 0 0">—</p>
+  </section>
+</div>
+
+<section class="panel">
+  <h2>模式</h2>
+  <div class="row">
+    <button class="primary" id="btnAuto">开启自动跟随</button>
+    <button id="btnManual">切换手动控制</button>
+    <button id="btnIdle">停止跟随</button>
+    <button id="btnRecenter">舵机回正</button>
+  </div>
+  <p id="modeLine" class="mono" style="margin:10px 0 0">当前模式：—</p>
+</section>
+
+<section class="panel">
+  <h2>手动控制（仅手动模式下生效）</h2>
+  <div class="row">
+    <button data-move="left">◀ 左转 15°</button>
+    <button data-move="center">回中</button>
+    <button data-move="right">右转 15° ▶</button>
+    <button data-move="stop">停止 PWM 输出</button>
+  </div>
+  <label for="angle">目标角度 <span class="mono" id="angleVal">90°</span></label>
+  <div class="row">
+    <input id="angle" type="range" min="30" max="150" value="90">
+    <button data-move="angle">执行角度</button>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>跟随参数</h2>
+  <label for="sens">跟随灵敏度 <span class="mono" id="sensVal">1.0</span></label>
+  <input id="sens" type="range" min="0.3" max="2.5" step="0.1" value="1.0">
+  <label for="dz">中心死区（归一化偏差）<span class="mono" id="dzVal">0.08</span></label>
+  <input id="dz" type="range" min="0.02" max="0.3" step="0.01" value="0.08">
+  <label for="step">单次最大步进 <span class="mono" id="stepVal">4.0°</span></label>
+  <input id="step" type="range" min="0.5" max="12" step="0.5" value="4">
+  <div class="row" style="margin-top:12px">
+    <button id="btnCalib">自动标定方向</button>
+    <button id="btnInvert">方向反转：关</button>
+    <button id="btnReset">重置目标锁定</button>
+  </div>
+  <label style="margin-top:14px">画面方向矫正（粗旋转 <span class="mono" id="rotVal">0°</span> · 倾斜微调 <span class="mono" id="tiltVal">0.0°</span> · 镜像 <span class="mono" id="flipVal">关</span>）</label>
+  <div class="row" id="rotRow">
+    <button class="primary" id="btnAutoOrient">一键自动摆正</button>
+    <button data-rot="0">0°</button>
+    <button data-rot="90">90°</button>
+    <button data-rot="180">180°</button>
+    <button data-rot="270">270°</button>
+    <button id="btnFlipH">水平镜像：关</button>
+  </div>
+  <label for="tilt">倾斜角度微调（顺时针 -45° ~ +45°，修正歪装支架）<span class="mono" id="tiltSliderVal">0.0°</span></label>
+  <div class="row">
+    <input id="tilt" type="range" min="-45" max="45" step="0.5" value="0" style="flex:1">
+    <button id="btnTiltZero">倾斜归零</button>
+  </div>
+  <p class="warn" style="font-size:13px;margin:6px 0 0">画面侧歪或斜装时：正对摄像头点击「一键自动摆正」，或手动选 0°/90°/180°/270° 并拖动倾斜微调直到画面正立水平。所有画面与标定参数会自动保存，重启后仍然生效。</p>
+  <p id="calibLine" class="mono" style="font-size:13px;margin:10px 0 0">标定：未运行</p>
+  <p class="warn" id="dirHint" style="font-size:13px;margin:6px 0 0">方向不确定时：正对摄像头保持不动，点击「自动标定方向」。若人脸偏右时机器人反而向左转，打开「方向反转」。</p>
+  <div id="log">尚无命令</div>
+</section>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let mode = 'idle', invert = false, flipH = false;
+
+function setText(id, v, cls){ const el=$(id); el.textContent=v; if(cls!==undefined){el.className=cls;} }
+function syncInput(id, val){ const el=$(id); if(el && document.activeElement !== el) el.value = val; }
+
+async function send(action, extra){
+  const body = Object.assign({action}, extra||{});
+  try{
+    const r = await fetch('/api/follow/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(6000)});
+    const data = await r.json();
+    $('log').textContent = JSON.stringify(data, null, 2).slice(0, 1400);
+    if(data.state) render(data.state);
+    return data;
+  }catch(e){ $('log').textContent = '请求失败: '+e.message; }
+}
+
+function render(s){
+  const cam = s.camera||{}, tr = s.tracker||{}, ct = s.controller||{}, sv = s.servo||{};
+  const cfg = ct.config||{};
+  mode = s.mode;
+
+  setText('modeLine', '当前模式：' + ({auto:'自动跟随',manual:'手动控制',idle:'已停止'}[s.mode]||s.mode)
+    + ' · 舵机归属：' + (sv.owner||'none') + ' · 输出：' + (sv.output_active?'已输出':'未输出'));
+
+  const streaming = cam.streaming;
+  const badge = $('badge');
+  if(!streaming){ badge.textContent='摄像头无数据'; badge.className='badge off'; }
+  else if(s.target_lost){ badge.textContent='目标丢失'; badge.className='badge lost'; }
+  else { badge.textContent='已锁定目标'; badge.className='badge'; }
+
+  setText('viewinfo', `${cam.device||'—'} @ ${cam.baud||'—'} · ${cam.width||0}×${cam.height||0} · ${cam.frame_bytes||0} B/帧 · 累计 ${cam.frames_ok||0} 帧 · 坏帧 ${cam.frames_bad||0}`);
+
+  if(tr.cx!==undefined && tr.cx!==null){ setText('mFace', `${tr.cx}, ${tr.cy}`); }
+  else { setText('mFace','—'); }
+  setText('mOffset', (ct.offset!==undefined? ct.offset : '—'));
+  setText('mAngle', (sv.angle!==undefined? sv.angle+'°' : '—'));
+  setText('mCtrl', (ct.state||'—') + ' / ' + (sv.owner||'none'));
+  setText('mFps', (cam.fps!==undefined? cam.fps+' fps' : '—'));
+  setText('mLat', (s.display_latency_ms!==undefined? s.display_latency_ms+' ms' : '—'));
+  setText('mLost', s.target_lost ? '是' : '否', s.target_lost ? 'warn':'ok');
+  setText('mTrack', (tr.state||'—') + (tr.track_id? ' #'+tr.track_id : ''));
+
+  setText('camline', `检测后端 ${(s.detector||{}).backend||'—'} · 检测 ${s.detect_ms||0} ms · 循环 ${s.loop_ms||0} ms · 已处理 ${s.processed_frames||0} 帧 · 累计检出 ${s.detections_total||0} · 错误 ${s.errors||0}`
+    + (s.last_error? ' · 最近错误: '+s.last_error : ''));
+
+  if(cfg.sensitivity!==undefined){ syncInput('sens', cfg.sensitivity); $('sensVal').textContent=Number(cfg.sensitivity).toFixed(1); }
+  if(cfg.deadzone!==undefined){ syncInput('dz', cfg.deadzone); $('dzVal').textContent=Number(cfg.deadzone).toFixed(2); }
+  if(cfg.max_step_deg!==undefined){ syncInput('step', cfg.max_step_deg); $('stepVal').textContent=Number(cfg.max_step_deg).toFixed(1)+'°'; }
+  if(cfg.invert!==undefined){ invert=!!cfg.invert; $('btnInvert').textContent='方向反转：'+(invert?'开':'关'); $('btnInvert').className=invert?'active':''; }
+  if(cam.rotate!==undefined){
+    $('rotVal').textContent = cam.rotate + '°';
+    document.querySelectorAll('[data-rot]').forEach(b=>{ b.className = Number(b.dataset.rot)===Number(cam.rotate) ? 'active' : ''; });
+  }
+  if(cam.tilt_deg!==undefined){
+    const tv = Number(cam.tilt_deg).toFixed(1) + '°';
+    $('tiltVal').textContent = tv;
+    if(document.activeElement !== $('tilt')){
+      $('tilt').value = cam.tilt_deg;
+      $('tiltSliderVal').textContent = tv;
+    }
+  }
+  if(cam.flip_h!==undefined){
+    flipH = !!cam.flip_h;
+    $('flipVal').textContent = flipH ? '开' : '关';
+    $('btnFlipH').textContent = '水平镜像：' + (flipH ? '开' : '关');
+    $('btnFlipH').className = flipH ? 'active' : '';
+  }
+  $('btnAuto').className = mode==='auto' ? 'active' : 'primary';
+  $('btnManual').className = mode==='manual' ? 'active' : '';
+  $('btnIdle').className = mode==='idle' ? 'active' : '';
+
+  const cal = s.calibration || {};
+  const calText = cal.state === 'running' ? '标定中：' + (cal.detail||'')
+    : cal.state === 'done' ? '标定完成：' + (cal.detail||'')
+    : cal.state === 'failed' ? '标定失败：' + (cal.detail||'')
+    : '标定：未运行';
+  setText('calibLine', calText, cal.state==='failed' ? 'warn' : (cal.state==='done' ? 'ok' : ''));
+}
+
+async function poll(){
+  try{
+    const r = await fetch('/api/follow/status',{cache:'no-store',signal:AbortSignal.timeout(4000)});
+    const d = await r.json();
+    if(d.state) render(d.state);
+  }catch(e){}
+}
+setInterval(poll, 700); poll();
+
+$('btnAuto').onclick = ()=>send('mode_auto');
+$('btnManual').onclick = ()=>send('mode_manual');
+$('btnIdle').onclick = ()=>send('mode_idle');
+$('btnRecenter').onclick = ()=>send('recenter');
+$('btnReset').onclick = ()=>send('reset_tracker');
+$('btnInvert').onclick = ()=>send('tune',{invert: !invert});
+$('btnCalib').onclick = ()=>send('calibrate_direction');
+$('btnAutoOrient').onclick = ()=>send('auto_orient',{include_tilt: true});
+$('btnFlipH').onclick = ()=>send('set_orientation',{flip_h: !flipH});
+$('btnTiltZero').onclick = ()=>{ $('tilt').value = 0; $('tiltSliderVal').textContent = '0.0°'; send('set_orientation',{tilt_deg: 0}); };
+$('tilt').oninput = e=>{ $('tiltSliderVal').textContent = Number(e.target.value).toFixed(1)+'°'; };
+$('tilt').onchange = e=>send('set_orientation',{tilt_deg: Number(e.target.value)});
+
+document.querySelectorAll('[data-rot]').forEach(b=>{
+  b.onclick = ()=>send('set_orientation',{rotate: Number(b.dataset.rot)});
+});
+
+document.querySelectorAll('[data-move]').forEach(b=>{
+  b.onclick = ()=>{
+    const a=b.dataset.move;
+    if(a==='angle') send('angle',{angle:Number($('angle').value)});
+    else send(a);
+  };
+});
+$('angle').oninput = e=>{ $('angleVal').textContent = e.target.value+'°'; };
+
+function tune(){
+  send('tune',{sensitivity:Number($('sens').value), deadzone:Number($('dz').value), max_step_deg:Number($('step').value)});
+}
+$('sens').onchange = tune; $('dz').onchange = tune; $('step').onchange = tune;
+$('sens').oninput = e=>{ $('sensVal').textContent=Number(e.target.value).toFixed(1); };
+$('dz').oninput = e=>{ $('dzVal').textContent=Number(e.target.value).toFixed(2); };
+$('step').oninput = e=>{ $('stepVal').textContent=Number(e.target.value).toFixed(1)+'°'; };
+</script></body></html>
