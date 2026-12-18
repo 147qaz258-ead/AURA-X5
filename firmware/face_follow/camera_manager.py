@@ -11,11 +11,13 @@ Frame layout (little endian):
 from __future__ import annotations
 
 import glob
+import math
+import os
 import struct
 import threading
 import time
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 MAGIC = b"WHCM"
 HEADER_LEN = 10
@@ -75,6 +77,8 @@ class Frame:
 ROTATE_CHOICES = (0, 90, 180, 270)
 TILT_MIN_DEG = -45.0
 TILT_MAX_DEG = 45.0
+ZOOM_MIN = 1.0
+ZOOM_MAX = 2.0
 
 
 def rotate_image(img, degrees: int):
@@ -91,8 +95,15 @@ def rotate_image(img, degrees: int):
     return cv2.rotate(img, code)
 
 
-def transform_image(img, rotate: int = 0, tilt_deg: float = 0.0, flip_h: bool = False):
-    """Apply coarse clockwise rotation, fine clockwise tilt correction, and horizontal flip."""
+def transform_image(
+    img,
+    rotate: int = 0,
+    tilt_deg: float = 0.0,
+    flip_h: bool = False,
+    zoom: float = 1.0,
+    expand_tilt: bool = False,
+):
+    """Apply coarse rotation, tilt correction (optionally uncropped), horizontal flip, and framing zoom."""
     out = rotate_image(img, rotate) if rotate else img
     if abs(tilt_deg) >= 0.1:
         import cv2  # type: ignore
@@ -100,10 +111,20 @@ def transform_image(img, rotate: int = 0, tilt_deg: float = 0.0, flip_h: bool = 
         h, w = out.shape[:2]
         # OpenCV uses counter-clockwise positive angles; negate so positive tilt_deg is clockwise.
         mat = cv2.getRotationMatrix2D((w / 2.0, h / 2.0), -float(tilt_deg), 1.0)
+        if expand_tilt:
+            cos_a = abs(mat[0, 0])
+            sin_a = abs(mat[0, 1])
+            new_w = int(math.ceil(h * sin_a + w * cos_a))
+            new_h = int(math.ceil(h * cos_a + w * sin_a))
+            mat[0, 2] += (new_w - w) / 2.0
+            mat[1, 2] += (new_h - h) / 2.0
+            dst_size = (new_w, new_h)
+        else:
+            dst_size = (w, h)
         out = cv2.warpAffine(
             out,
             mat,
-            (w, h),
+            dst_size,
             flags=cv2.INTER_LINEAR,
             borderMode=cv2.BORDER_CONSTANT,
             borderValue=(16, 20, 27),
@@ -112,6 +133,17 @@ def transform_image(img, rotate: int = 0, tilt_deg: float = 0.0, flip_h: bool = 
         import cv2  # type: ignore
 
         out = cv2.flip(out, 1)
+    z = max(ZOOM_MIN, min(ZOOM_MAX, float(zoom or 1.0)))
+    if z > 1.01:
+        import cv2  # type: ignore
+
+        h, w = out.shape[:2]
+        cw = max(32, int(round(w / z)))
+        ch = max(32, int(round(h / z)))
+        x0 = max(0, (w - cw) // 2)
+        y0 = max(0, (h - ch) // 2)
+        crop = out[y0 : y0 + ch, x0 : x0 + cw]
+        out = cv2.resize(crop, (w, h), interpolation=cv2.INTER_LINEAR)
     return out
 
 
@@ -125,12 +157,22 @@ class CameraManager:
         rotate: int = 0,
         tilt_deg: float = 0.0,
         flip_h: bool = False,
+        zoom: float = 1.0,
+        expand_tilt: bool = True,
+        source: Optional[str] = None,
+        uvc_device: Optional[str] = None,
+        uvc_size: Optional[Tuple[int, int]] = None,
     ) -> None:
         self.port = port
         self.baud = baud
+        self._source = (source or os.environ.get("AURA_CAMERA_SOURCE") or "uart").strip().lower()
+        self._uvc_device = uvc_device or os.environ.get("AURA_CAMERA_DEVICE") or "/dev/video0"
+        self._uvc_size = uvc_size or self._parse_uvc_size(os.environ.get("AURA_CAMERA_RES", "640x480"))
         self._rotate = self._normalise_rotate(rotate)
         self._tilt_deg = self._normalise_tilt(tilt_deg)
         self._flip_h = bool(flip_h)
+        self._zoom = self._normalise_zoom(zoom)
+        self._expand_tilt = bool(expand_tilt)
         self._lock = threading.Lock()
         self._frame: Optional[Frame] = None
         self._seq = 0
@@ -143,6 +185,16 @@ class CameraManager:
         self._fps_window: List[float] = []
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
+
+    @staticmethod
+    def _parse_uvc_size(spec: str) -> Tuple[int, int]:
+        try:
+            parts = str(spec).lower().split("x")
+            if len(parts) == 2:
+                return max(160, min(1920, int(parts[0]))), max(120, min(1080, int(parts[1])))
+        except (TypeError, ValueError):
+            pass
+        return (640, 480)
 
     # ---- orientation ----------------------------------------------
     @staticmethod
@@ -162,6 +214,14 @@ class CameraManager:
         deg = max(TILT_MIN_DEG, min(TILT_MAX_DEG, deg))
         return round(deg, 1)
 
+    @staticmethod
+    def _normalise_zoom(value) -> float:
+        try:
+            z = float(value)
+        except (TypeError, ValueError):
+            return 1.0
+        return round(max(ZOOM_MIN, min(ZOOM_MAX, z)), 2)
+
     @property
     def rotate(self) -> int:
         with self._lock:
@@ -176,6 +236,16 @@ class CameraManager:
     def flip_h(self) -> bool:
         with self._lock:
             return self._flip_h
+
+    @property
+    def zoom(self) -> float:
+        with self._lock:
+            return self._zoom
+
+    @property
+    def expand_tilt(self) -> bool:
+        with self._lock:
+            return self._expand_tilt
 
     def set_rotate(self, value) -> int:
         """Set the clockwise rotation (0/90/180/270) applied to new frames."""
@@ -198,11 +268,20 @@ class CameraManager:
             self._flip_h = flag
         return flag
 
+    def set_zoom(self, value) -> float:
+        """Set framing zoom (1.0 = full wide sensor FOV, up to 2.0x)."""
+        z = self._normalise_zoom(value)
+        with self._lock:
+            self._zoom = z
+        return z
+
     def set_orientation(
         self,
         rotate=None,
         tilt_deg=None,
         flip_h=None,
+        zoom=None,
+        expand_tilt=None,
     ) -> dict:
         with self._lock:
             if rotate is not None:
@@ -211,10 +290,16 @@ class CameraManager:
                 self._tilt_deg = self._normalise_tilt(tilt_deg)
             if flip_h is not None:
                 self._flip_h = bool(flip_h)
+            if zoom is not None:
+                self._zoom = self._normalise_zoom(zoom)
+            if expand_tilt is not None:
+                self._expand_tilt = bool(expand_tilt)
             return {
                 "rotate": self._rotate,
                 "tilt_deg": self._tilt_deg,
                 "flip_h": self._flip_h,
+                "zoom": self._zoom,
+                "expand_tilt": self._expand_tilt,
             }
 
     # ---- lifecycle -------------------------------------------------
@@ -251,11 +336,14 @@ class CameraManager:
             f = self._frame
             age = (time.monotonic() - f.captured_at) if f else None
             return {
+                "source": self._source,
                 "device": self._device,
                 "baud": self.baud,
                 "rotate": self._rotate,
                 "tilt_deg": self._tilt_deg,
                 "flip_h": self._flip_h,
+                "zoom": self._zoom,
+                "expand_tilt": self._expand_tilt,
                 "connected": self._connected,
                 "streaming": bool(f) and age is not None and age < 2.0,
                 "frames_ok": self._seq,
@@ -275,7 +363,90 @@ class CameraManager:
             return [self.port]
         return sorted(glob.glob("/dev/ttyUSB*")) + sorted(glob.glob("/dev/ttyACM*"))
 
+    def _loop_uvc(self) -> None:
+        try:
+            import cv2  # type: ignore
+        except Exception as exc:
+            print(f"[CameraManager] opencv unavailable for UVC: {exc}", flush=True)
+            return
+
+        w_req, h_req = self._uvc_size
+        while not self._stop.is_set():
+            dev = self._uvc_device
+            cap = cv2.VideoCapture(dev, cv2.CAP_V4L2) if hasattr(cv2, "CAP_V4L2") else cv2.VideoCapture(dev)
+            if not cap.isOpened():
+                with self._lock:
+                    self._errors += 1
+                    self._connected = False
+                cap.release()
+                self._stop.wait(1.0)
+                continue
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, float(w_req))
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, float(h_req))
+            with self._lock:
+                self._device = str(dev)
+                self._connected = True
+            print(f"[CameraManager] reading UVC {dev} @ {w_req}x{h_req}", flush=True)
+            try:
+                while not self._stop.is_set():
+                    ok_read, img = cap.read()
+                    if not ok_read or img is None:
+                        time.sleep(0.02)
+                        continue
+                    now = time.monotonic()
+                    ok_raw, raw_enc = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+                    raw_bytes = raw_enc.tobytes() if ok_raw else b""
+                    with self._lock:
+                        rotate = self._rotate
+                        tilt_deg = self._tilt_deg
+                        flip_h = self._flip_h
+                        zoom = self._zoom
+                        expand_tilt = self._expand_tilt
+                    if rotate or abs(tilt_deg) >= 0.1 or flip_h or zoom > 1.01:
+                        img = transform_image(
+                            img,
+                            rotate=rotate,
+                            tilt_deg=tilt_deg,
+                            flip_h=flip_h,
+                            zoom=zoom,
+                            expand_tilt=expand_tilt,
+                        )
+                        ok_enc, enc = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+                        latest = enc.tobytes() if ok_enc else raw_bytes
+                    else:
+                        latest = raw_bytes
+                    h, w = img.shape[:2]
+                    with self._lock:
+                        self._seq += 1
+                        self._rx_bytes += len(latest)
+                        self._frame = Frame(
+                            latest,
+                            self._seq,
+                            now,
+                            w,
+                            h,
+                            bgr=img,
+                            raw_jpeg=raw_bytes,
+                        )
+                        self._fps_window.append(now)
+                        cutoff = now - 3.0
+                        self._fps_window = [t for t in self._fps_window if t >= cutoff]
+                        self._fps = len(self._fps_window) / 3.0 if len(self._fps_window) > 1 else 0.0
+            except Exception as exc:
+                with self._lock:
+                    self._errors += 1
+                    self._connected = False
+                print(f"[CameraManager] UVC error on {dev}: {exc}", flush=True)
+            finally:
+                cap.release()
+                with self._lock:
+                    self._connected = False
+            self._stop.wait(0.5)
+
     def _loop(self) -> None:
+        if self._source == "uvc":
+            self._loop_uvc()
+            return
         try:
             import serial  # type: ignore
         except Exception as exc:
@@ -337,13 +508,17 @@ class CameraManager:
                                     rotate = self._rotate
                                     tilt_deg = self._tilt_deg
                                     flip_h = self._flip_h
-                                transformed = bool(rotate or abs(tilt_deg) >= 0.1 or flip_h)
+                                    zoom = self._zoom
+                                    expand_tilt = self._expand_tilt
+                                transformed = bool(rotate or abs(tilt_deg) >= 0.1 or flip_h or zoom > 1.01)
                                 if transformed:
                                     img = transform_image(
                                         img,
                                         rotate=rotate,
                                         tilt_deg=tilt_deg,
                                         flip_h=flip_h,
+                                        zoom=zoom,
+                                        expand_tilt=expand_tilt,
                                     )
                                     ok, enc = cv2.imencode(
                                         ".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 88]

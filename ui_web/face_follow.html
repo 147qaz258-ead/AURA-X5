@@ -8,9 +8,11 @@ h1{font-size:28px;margin:4px 0 2px}
 h2{font-size:16px;margin:0 0 12px;color:#cfd8e4}
 small,p{color:#aeb9c7}
 .panel{background:#1b222c;border:1px solid #303a48;border-radius:16px;padding:18px;margin:14px 0}
-.layout{display:grid;grid-template-columns:minmax(320px,1fr) minmax(300px,1fr);gap:14px}
+.layout{display:grid;grid-template-columns:minmax(360px,1.35fr) minmax(280px,0.85fr);gap:14px}
+.layout.wide{grid-template-columns:1fr}
 @media(max-width:860px){.layout{grid-template-columns:1fr}}
-.view{position:relative;background:#0b0e13;border:1px solid #303a48;border-radius:12px;overflow:hidden;aspect-ratio:4/3}
+.view{position:relative;background:#0b0e13;border:1px solid #303a48;border-radius:12px;overflow:hidden;aspect-ratio:4/3;min-height:280px}
+.layout.wide .view{max-height:72vh}
 .view img{width:100%;height:100%;object-fit:contain;display:block}
 .badge{position:absolute;left:10px;top:10px;padding:3px 10px;border-radius:999px;font-size:12px;background:#000a;color:#8ff}
 .badge.lost{color:#ffb37a}
@@ -36,9 +38,12 @@ a{color:#a7e3cf}
 <h1>人脸跟随控制台</h1>
 <p>YB-MEV04 有线 UART 摄像头 → YuNet 人脸检测 → 目标锁定 → 舵机视觉闭环。全部为真实硬件数据。<a href="/index.html">← 返回主控制台</a></p>
 
-<div class="layout">
+<div class="layout" id="mainLayout">
   <section class="panel">
-    <h2>实时画面</h2>
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <h2 style="margin:0">实时画面</h2>
+      <button id="btnWideView" style="padding:5px 10px;font-size:12px">宽幅大画面</button>
+    </div>
     <div class="view">
       <img id="view" src="/follow/stream" alt="实时画面">
       <span class="badge off" id="badge">连接中…</span>
@@ -114,6 +119,12 @@ a{color:#a7e3cf}
   <div class="row">
     <input id="tilt" type="range" min="-45" max="45" step="0.5" value="0" style="flex:1">
     <button id="btnTiltZero">倾斜归零</button>
+    <button id="btnExpandTilt">倾斜不裁切：开</button>
+  </div>
+  <label for="zoom">画面取景倍率（1.00x = 完整最大视场，最大 2.00x）<span class="mono" id="zoomVal">1.00x</span></label>
+  <div class="row">
+    <input id="zoom" type="range" min="1.0" max="2.0" step="0.05" value="1.0" style="flex:1">
+    <button id="btnZoomReset">恢复最大广角 1.0x</button>
   </div>
   <p class="warn" style="font-size:13px;margin:6px 0 0">画面侧歪或斜装时：正对摄像头点击「一键自动摆正」，或手动选 0°/90°/180°/270° 并拖动倾斜微调直到画面正立水平。所有画面与标定参数会自动保存，重启后仍然生效。</p>
   <p id="calibLine" class="mono" style="font-size:13px;margin:10px 0 0">标定：未运行</p>
@@ -124,7 +135,7 @@ a{color:#a7e3cf}
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-let mode = 'idle', invert = false, flipH = false;
+let mode = 'idle', invert = false, flipH = false, expandTilt = true;
 
 function setText(id, v, cls){ const el=$(id); el.textContent=v; if(cls!==undefined){el.className=cls;} }
 function syncInput(id, val){ const el=$(id); if(el && document.activeElement !== el) el.value = val; }
@@ -191,6 +202,15 @@ function render(s){
     $('btnFlipH').textContent = '水平镜像：' + (flipH ? '开' : '关');
     $('btnFlipH').className = flipH ? 'active' : '';
   }
+  if(cam.expand_tilt!==undefined){
+    expandTilt = !!cam.expand_tilt;
+    $('btnExpandTilt').textContent = '倾斜不裁切：' + (expandTilt ? '开' : '关');
+    $('btnExpandTilt').className = expandTilt ? 'active' : '';
+  }
+  if(cam.zoom!==undefined){
+    syncInput('zoom', cam.zoom);
+    $('zoomVal').textContent = Number(cam.zoom).toFixed(2) + 'x';
+  }
   $('btnAuto').className = mode==='auto' ? 'active' : 'primary';
   $('btnManual').className = mode==='manual' ? 'active' : '';
   $('btnIdle').className = mode==='idle' ? 'active' : '';
@@ -222,6 +242,14 @@ $('btnCalib').onclick = ()=>send('calibrate_direction');
 $('btnAutoOrient').onclick = ()=>send('auto_orient',{include_tilt: true});
 $('btnFlipH').onclick = ()=>send('set_orientation',{flip_h: !flipH});
 $('btnTiltZero').onclick = ()=>{ $('tilt').value = 0; $('tiltSliderVal').textContent = '0.0°'; send('set_orientation',{tilt_deg: 0}); };
+$('btnExpandTilt').onclick = ()=>send('set_orientation',{expand_tilt: !expandTilt});
+$('zoom').oninput = e=>{ $('zoomVal').textContent = Number(e.target.value).toFixed(2)+'x'; };
+$('zoom').onchange = e=>send('set_orientation',{zoom: Number(e.target.value)});
+$('btnZoomReset').onclick = ()=>{ $('zoom').value = 1.0; $('zoomVal').textContent = '1.00x'; send('set_orientation',{zoom: 1.0}); };
+$('btnWideView').onclick = ()=>{
+  const wide = $('mainLayout').classList.toggle('wide');
+  $('btnWideView').textContent = wide ? '恢复分栏视图' : '宽幅大画面';
+};
 $('tilt').oninput = e=>{ $('tiltSliderVal').textContent = Number(e.target.value).toFixed(1)+'°'; };
 $('tilt').onchange = e=>send('set_orientation',{tilt_deg: Number(e.target.value)});
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import os
 import threading
 import time
@@ -175,6 +176,9 @@ class CharacterDirector:
         self._reminded_events: set[tuple] = set()
         self._servo_anim_seq = 0
         self._last_servo_ts = 0.0
+        self._servo_priority_until: float = 0.0
+        self._glance_origin: Optional[int] = None
+        self._glance_origin_until: float = 0.0
         self._last_gesture_sfx_ts = 0.0
         self._work_active_since: Optional[float] = None
         self._last_break_remind_ts: float = 0.0
@@ -250,80 +254,208 @@ class CharacterDirector:
             self.recent_events = self.recent_events[:20]
 
     # ------------------------------------------------------------------ servo choreography
-    def _servo_move(self, angle: int, *, force: bool = False) -> None:
+    def _servo_move(self, angle: float, *, force: bool = False) -> None:
         if self.servo is None or not getattr(self.servo, "available", False):
             return
         try:
-            clamped = max(35, min(145, int(angle)))
+            clamped = round(max(35.0, min(145.0, float(angle))), 2)
             self.servo.set_angle(clamped, source="agent", force=force)
             self._last_servo_ts = time.monotonic()
         except Exception:
             pass
 
-    def _run_servo_sequence(self, steps: List[tuple[int, float]]) -> None:
+    def _run_servo_sequence(self, steps: List[tuple[float, float]], *, force: bool = False) -> None:
         if self.servo is None or not getattr(self.servo, "available", False):
             return
+        now = time.monotonic()
+        total_dur = sum(max(0.0, float(d)) for _, d in steps) + 0.22
         with self._lock:
+            # Never let passive state-change choreography cancel an active forced gesture animation
+            # or fight with OWNER_AUTO face-follow.
+            if not force:
+                if now < self._servo_priority_until:
+                    return
+                if getattr(self.servo, "owner", None) == "auto":
+                    return
+            else:
+                self._servo_priority_until = max(self._servo_priority_until, now + total_dur)
             self._servo_anim_seq += 1
             my_seq = self._servo_anim_seq
+        if force and hasattr(self.servo, "preempt_auto"):
+            self.servo.preempt_auto(total_dur)
 
         def _worker() -> None:
             for angle, delay in steps:
                 with self._lock:
                     if my_seq != self._servo_anim_seq:
                         return
-                self._servo_move(angle)
+                self._servo_move(angle, force=force)
                 if delay > 0:
                     time.sleep(delay)
 
         threading.Thread(target=_worker, name="servo-choreo", daemon=True).start()
 
+    def _run_smooth_absolute_segments(
+        self,
+        segments: List[tuple[float, float, float]],
+        *,
+        force: bool = False,
+        dt: float = 0.02,
+    ) -> None:
+        """Execute 50Hz cosine ease-in-out S-curve segments `(target_deg, move_s, dwell_s)` from current angle."""
+        if self.servo is None or not getattr(self.servo, "available", False) or not segments:
+            return
+        cur = max(35.0, min(145.0, float(getattr(self.servo, "angle", 90.0))))
+        steps: List[tuple[float, float]] = []
+        frame_dt = max(0.015, float(dt))
+        for target_deg, move_s, dwell_s in segments:
+            target = max(35.0, min(145.0, float(target_deg)))
+            n_frames = max(1, int(round(max(0.04, float(move_s)) / frame_dt)))
+            if abs(target - cur) < 0.35:
+                if dwell_s > 0:
+                    steps.append((round(target, 2), float(dwell_s)))
+                cur = target
+                continue
+            for i in range(1, n_frames + 1):
+                u = i / n_frames
+                ease = 0.5 * (1.0 - math.cos(math.pi * u))
+                ang = round(cur + (target - cur) * ease, 2)
+                is_last = i == n_frames
+                delay = (float(dwell_s) if is_last else frame_dt)
+                steps.append((ang, delay))
+            cur = target
+        if steps:
+            self._run_servo_sequence(steps, force=force)
+
+    def _run_smooth_relative_segments(
+        self,
+        segments: List[tuple[float, float, float]],
+        *,
+        force: bool = True,
+        dt: float = 0.02,
+    ) -> None:
+        """Execute 50Hz cosine ease-in-out S-curve segments `(delta_deg, move_s, dwell_s)` relative to origin.
+
+        Continuous 20ms sub-degree updates match the 50Hz servo PWM frame period, eliminating
+        stair-step jerks and drastically lowering start/stop motor current spikes.
+        """
+        if self.servo is None or not getattr(self.servo, "available", False) or not segments:
+            return
+        now = time.monotonic()
+        total_dur = sum(max(0.0, float(m)) + max(0.0, float(w)) for _, m, w in segments)
+        with self._lock:
+            if self._glance_origin is not None and now < self._glance_origin_until:
+                origin = float(self._glance_origin)
+            else:
+                origin = max(35.0, min(145.0, float(getattr(self.servo, "angle", 90.0))))
+                self._glance_origin = round(origin, 2)
+            self._glance_origin_until = now + total_dur + 0.25
+
+        cur = max(35.0, min(145.0, float(getattr(self.servo, "angle", origin))))
+        steps: List[tuple[float, float]] = []
+        frame_dt = max(0.015, float(dt))
+        for delta_deg, move_s, dwell_s in segments:
+            target = max(35.0, min(145.0, origin + float(delta_deg)))
+            n_frames = max(1, int(round(max(0.04, float(move_s)) / frame_dt)))
+            for i in range(1, n_frames + 1):
+                u = i / n_frames
+                ease = 0.5 * (1.0 - math.cos(math.pi * u))
+                ang = round(cur + (target - cur) * ease, 2)
+                is_last = i == n_frames
+                delay = (float(dwell_s) if is_last else frame_dt)
+                steps.append((ang, delay))
+            cur = target
+        self._run_servo_sequence(steps, force=force)
+
+    def _run_relative_glance(self, delta_deg: int, *, hold_s: float = 0.16) -> None:
+        """Silky 50Hz cosine-eased glance toward `delta_deg` and smooth return to origin."""
+        self._run_smooth_relative_segments([
+            (float(delta_deg), 0.42, float(hold_s)),
+            (0.0, 0.46, 0.0),
+        ])
+
+    def _run_relative_nod_happy(self) -> None:
+        """Silky 50Hz happy double-swing approval confirmation around the current servo angle."""
+        self._run_smooth_relative_segments([
+            (+16.0, 0.26, 0.02),
+            (-16.0, 0.32, 0.02),
+            (+10.0, 0.24, 0.02),
+            (0.0, 0.24, 0.0),
+        ])
+
+    def _run_relative_shake(self) -> None:
+        """Silky 50Hz left-right head shake for rejecting/deferring a proposal."""
+        self._run_smooth_relative_segments([
+            (-20.0, 0.26, 0.02),
+            (+20.0, 0.34, 0.02),
+            (-12.0, 0.26, 0.02),
+            (0.0, 0.24, 0.0),
+        ])
+
     def _choreograph_servo(self, state: str) -> None:
+        """Passive state transitions using silky 50Hz cosine S-curves (never fights face-follow)."""
         if state == "LISTENING":
-            self._run_servo_sequence([(90, 0.0)])
+            self._run_smooth_absolute_segments([(90.0, 0.48, 0.0)], force=False)
         elif state == "THINKING":
-            self._run_servo_sequence([(78, 0.0)])
+            self._run_smooth_absolute_segments([(78.0, 0.58, 0.0)], force=False)
         elif state == "SPEAKING":
-            self._run_servo_sequence([(95, 0.45), (86, 0.45), (90, 0.0)])
+            self._run_smooth_relative_segments(
+                [(+8.0, 0.52, 0.04), (-8.0, 0.66, 0.04), (0.0, 0.48, 0.0)],
+                force=False,
+            )
         elif state == "HAPPY":
-            self._run_servo_sequence([(78, 0.24), (102, 0.24), (84, 0.22), (90, 0.0)])
+            self._run_smooth_relative_segments(
+                [(-14.0, 0.32, 0.02), (+16.0, 0.40, 0.02), (-10.0, 0.32, 0.02), (0.0, 0.28, 0.0)],
+                force=False,
+            )
         elif state == "SURPRISED":
-            self._run_servo_sequence([(106, 0.26), (90, 0.0)])
+            self._run_smooth_relative_segments(
+                [(+15.0, 0.30, 0.16), (0.0, 0.48, 0.0)],
+                force=False,
+            )
         elif state == "INTERACTING":
-            self._run_servo_sequence([(90, 0.0)])
+            self._run_smooth_absolute_segments([(90.0, 0.42, 0.0)], force=False)
         elif state == "SLEEPING":
-            self._run_servo_sequence([(138, 0.0)])
+            self._run_smooth_absolute_segments([(138.0, 1.05, 0.0)], force=False)
         elif state == "IDLE":
-            self._run_servo_sequence([(90, 0.0)])
+            self._run_smooth_absolute_segments([(90.0, 0.58, 0.0)], force=False)
 
     def perform_servo_emote(self, emote: str, *, force: bool = False) -> bool:
-        """Execute a named embodied servo choreography safely through ServoController."""
+        """Execute a named 50Hz silky cosine-eased embodied servo emote safely through ServoController."""
         name = str(emote or "center").strip().lower()
-        sequences: Dict[str, List[tuple[int, float]]] = {
-            "nod": [(84, 0.20), (96, 0.20), (88, 0.16), (90, 0.0)],
-            "happy": [(76, 0.24), (104, 0.24), (80, 0.22), (100, 0.22), (90, 0.0)],
-            "dance": [(72, 0.26), (108, 0.26), (76, 0.22), (104, 0.22), (84, 0.18), (90, 0.0)],
-            "curious": [(75, 0.85), (90, 0.0)],
-            "think": [(76, 0.80), (90, 0.0)],
-            "scan": [(62, 0.55), (118, 0.55), (90, 0.0)],
-            "greet": [(82, 0.22), (98, 0.22), (90, 0.0)],
-            "shy": [(140, 0.0)],
-            "privacy": [(140, 0.0)],
-            "sleep": [(138, 0.0)],
-            "left": [(122, 0.0)],
-            "right": [(58, 0.0)],
-            "center": [(90, 0.0)],
+        # Relative emotes stay naturally centered around wherever the companion is currently looking.
+        relative_emotes: Dict[str, List[tuple[float, float, float]]] = {
+            "nod": [(+12.0, 0.24, 0.02), (-10.0, 0.28, 0.02), (+7.0, 0.22, 0.02), (0.0, 0.22, 0.0)],
+            "happy": [(-16.0, 0.30, 0.02), (+18.0, 0.38, 0.02), (-14.0, 0.34, 0.02), (+10.0, 0.28, 0.02), (0.0, 0.26, 0.0)],
+            "dance": [(-24.0, 0.40, 0.02), (+26.0, 0.54, 0.02), (-22.0, 0.46, 0.02), (+20.0, 0.42, 0.02), (-12.0, 0.32, 0.02), (+8.0, 0.26, 0.02), (0.0, 0.28, 0.0)],
+            "stretch": [(-30.0, 0.95, 0.60), (+30.0, 1.35, 0.60), (-14.0, 0.72, 0.20), (0.0, 0.62, 0.0)],
+            "neck_care": [(-30.0, 0.95, 0.60), (+30.0, 1.35, 0.60), (-14.0, 0.72, 0.20), (0.0, 0.62, 0.0)],
+            "curious": [(-18.0, 0.52, 0.55), (0.0, 0.54, 0.0)],
+            "think": [(-15.0, 0.56, 0.18), (-9.0, 0.44, 0.14), (-16.0, 0.44, 0.28), (0.0, 0.54, 0.0)],
+            "greet": [(-14.0, 0.30, 0.02), (+16.0, 0.38, 0.02), (-10.0, 0.30, 0.02), (0.0, 0.28, 0.0)],
+            "wave": [(-14.0, 0.30, 0.02), (+16.0, 0.38, 0.02), (-10.0, 0.30, 0.02), (0.0, 0.28, 0.0)],
+            "peek": [(+24.0, 0.62, 0.42), (+16.0, 0.26, 0.10), (+24.0, 0.28, 0.28), (0.0, 0.46, 0.0)],
+            "breathe": [(-10.0, 1.10, 0.20), (+10.0, 1.35, 0.20), (-8.0, 1.10, 0.15), (0.0, 0.85, 0.0)],
+            "shake": [(-18.0, 0.34, 0.02), (+18.0, 0.46, 0.02), (-12.0, 0.36, 0.02), (0.0, 0.28, 0.0)],
+            "no": [(-18.0, 0.34, 0.02), (+18.0, 0.46, 0.02), (-12.0, 0.36, 0.02), (0.0, 0.28, 0.0)],
+            "celebrate": [(-20.0, 0.34, 0.02), (+22.0, 0.48, 0.02), (-16.0, 0.42, 0.02), (+16.0, 0.42, 0.02), (-10.0, 0.32, 0.02), (0.0, 0.28, 0.0)],
         }
-        steps = sequences.get(name)
-        if not steps:
-            return False
-        if force:
-            with self._lock:
-                self._servo_anim_seq += 1
-            self._servo_move(steps[-1][0], force=True)
+        absolute_emotes: Dict[str, List[tuple[float, float, float]]] = {
+            "scan": [(50.0, 0.85, 0.30), (130.0, 1.35, 0.30), (90.0, 0.80, 0.0)],
+            "shy": [(136.0, 0.82, 0.60), (120.0, 0.48, 0.35), (136.0, 0.48, 0.0)],
+            "privacy": [(138.0, 0.95, 0.0)],
+            "sleep": [(138.0, 1.00, 0.0)],
+            "left": [(122.0, 0.56, 0.0)],
+            "right": [(58.0, 0.56, 0.0)],
+            "center": [(90.0, 0.56, 0.0)],
+        }
+        if name in relative_emotes:
+            self._run_smooth_relative_segments(relative_emotes[name], force=force)
             return True
-        self._run_servo_sequence(steps)
-        return True
+        if name in absolute_emotes:
+            self._run_smooth_absolute_segments(absolute_emotes[name], force=force)
+            return True
+        return False
 
     def observe_vision(
         self,
@@ -370,7 +502,7 @@ class CharacterDirector:
                     room = "now"
                     msg = "欢迎回到桌前，今天也一起加油吧！"
                 self._record_event("proactive", msg)
-                self.perform_servo_emote("greet")
+                self.perform_servo_emote("greet", force=True)
                 self.set_state("HAPPY", reason="vision_arrival", hold_s=4.5, choreograph=False, line=msg)
                 self.voice.post_async("/say", {"text": msg, "emotion": "HAPPY", "source": "proactive_arrival"})
                 return {
@@ -391,8 +523,8 @@ class CharacterDirector:
                     self._vision_too_close_since = None
                     msg = "你离屏幕有点近啦，稍微往后靠一点，保护好眼睛和颈椎哦。"
                     self._record_event("proactive", msg)
-                    self.perform_servo_emote("curious")
-                    self.set_state("SURPRISED", reason="vision_eyecare", hold_s=4.0, choreograph=False, line=msg)
+                    self.perform_servo_emote("stretch", force=True)
+                    self.set_state("SURPRISED", reason="vision_eyecare", hold_s=4.5, choreograph=False, line=msg)
                     self.voice.post_async("/say", {"text": msg, "emotion": "NORMAL", "source": "proactive_eyecare"})
                     return {
                         "type": "proactive_eyecare",
@@ -562,35 +694,54 @@ class CharacterDirector:
         if kind == "approach":
             self._record_event("gesture", "手掌接近")
             if self.state in ("SLEEPING", "IDLE"):
-                # Silent visual wake on hand approach so hovering/passing hands never spam beeps.
-                self.set_state("INTERACTING", reason="gesture_approach", hold_s=4.0, line="嗨，我看到你的手啦～")
+                # Silent visual wake on hand approach so hovering/passing hands never spam beeps or fight servo.
+                self.set_state("INTERACTING", reason="gesture_approach", hold_s=4.0, choreograph=False, line="嗨，我看到你的手啦～")
         elif kind == "leave":
             if self.state == "INTERACTING":
-                self.set_state("IDLE", reason="gesture_leave")
+                self.set_state("IDLE", reason="gesture_leave", choreograph=False)
         elif kind == "flick_left":
             self._record_event("gesture", "向左挥动 · 向左切换")
-            self._run_servo_sequence([(102, 0.25), (90, 0.0)])
+            self._play_gesture_sfx("gesture", cooldown_s=0.4)
+            self._run_relative_glance(-28, hold_s=0.16)
             self.set_state("INTERACTING", reason="flick_left", hold_s=2.0, choreograph=False)
             actions.append({"type": "ui_nav_step", "delta": -1})
         elif kind == "flick_right":
-            self._record_event("gesture", "向右挥动 · 向右切换")
-            self._run_servo_sequence([(78, 0.25), (90, 0.0)])
-            self.set_state("INTERACTING", reason="flick_right", hold_s=2.0, choreograph=False)
-            actions.append({"type": "ui_nav_step", "delta": 1})
-        elif kind == "flick_up":
-            self._record_event("gesture", "向上挥动")
             if has_pending_proposal:
-                self.set_state("INTERACTING", reason="gesture_review", hold_s=3.0, line="请在触屏上核对并确认。")
-                actions.append({"type": "switch_room", "room": "now"})
+                self._record_event("gesture", "向右挥手 · 手势批准待确认提案")
+                self._play_gesture_sfx("happy", cooldown_s=0.5)
+                self._run_relative_nod_happy()
+                self.set_state("HAPPY", reason="gesture_approve_proposal", hold_s=3.0, choreograph=False, line="手势已确认！正在为你执行～")
+                actions.append({"type": "gesture_proposal_decision", "decision": "approve", "approved_by": "gesture_sen0202"})
             else:
+                self._record_event("gesture", "向右挥动 · 向右切换")
+                self._play_gesture_sfx("gesture", cooldown_s=0.4)
+                self._run_relative_glance(+28, hold_s=0.16)
+                self.set_state("INTERACTING", reason="flick_right", hold_s=2.0, choreograph=False)
+                actions.append({"type": "ui_nav_step", "delta": 1})
+        elif kind == "flick_up":
+            if has_pending_proposal:
+                self._record_event("gesture", "向上挥手 · 手势批准待确认提案")
+                self._play_gesture_sfx("happy", cooldown_s=0.5)
+                self._run_relative_nod_happy()
+                self.set_state("HAPPY", reason="gesture_approve_proposal", hold_s=3.0, choreograph=False, line="手势已确认！正在为你执行～")
+                actions.append({"type": "gesture_proposal_decision", "decision": "approve", "approved_by": "gesture_sen0202"})
+            else:
+                self._record_event("gesture", "向上挥动")
                 self.voice.post_async("/wake", {"source": "gesture_flick_up"})
                 self.set_state("LISTENING", reason="gesture_wake_listen", hold_s=10.0, line="请讲，我在听～")
         elif kind == "flick_down":
-            self._record_event("gesture", "向下挥动 · 停止/回主页")
-            if self.voice_info.get("state") == "SPEAKING":
+            if has_pending_proposal:
+                self._record_event("gesture", "向下挥手 · 拒绝并收起提案")
+                self._play_gesture_sfx("gesture", cooldown_s=0.5)
+                self._run_relative_shake()
+                self.set_state("IDLE", reason="gesture_reject_proposal", choreograph=False, line="好的，先帮你收起这条建议。")
+                actions.append({"type": "gesture_proposal_decision", "decision": "reject", "approved_by": "gesture_sen0202"})
+            elif self.voice_info.get("state") == "SPEAKING":
+                self._record_event("gesture", "向下挥动 · 停止播报")
                 self.voice.post_async("/stop", {"source": "gesture_flick_down"})
                 self.set_state("IDLE", reason="gesture_stop_tts", line="好，我先停下来。")
             else:
+                self._record_event("gesture", "向下挥动 · 回主页")
                 self.set_state("IDLE", reason="gesture_home")
                 actions.append({"type": "switch_room", "room": "now"})
         elif kind in ("airwheel_cw", "circle_cw"):
@@ -601,7 +752,7 @@ class CharacterDirector:
                     self.voice_info["volume"] = int(res["value"])
                 if self.on_ui_effect:
                     self.on_ui_effect({"type": "volume_hud", "volume": int(res["value"])})
-            self._run_servo_sequence([(100, 0.22), (90, 0.0)])
+            self._run_relative_glance(+10, hold_s=0.14)
             self.set_state("INTERACTING", reason="airwheel_cw", hold_s=2.0, choreograph=False)
         elif kind in ("airwheel_ccw", "circle_ccw"):
             self._record_event("gesture", "逆时针旋转 · 音量-")
@@ -611,7 +762,7 @@ class CharacterDirector:
                     self.voice_info["volume"] = int(res["value"])
                 if self.on_ui_effect:
                     self.on_ui_effect({"type": "volume_hud", "volume": int(res["value"])})
-            self._run_servo_sequence([(80, 0.22), (90, 0.0)])
+            self._run_relative_glance(-10, hold_s=0.14)
             self.set_state("INTERACTING", reason="airwheel_ccw", hold_s=2.0, choreograph=False)
         elif kind == "touch_center":
             self._record_event("gesture", "中心电极抚摸互动")
@@ -622,10 +773,10 @@ class CharacterDirector:
         elif kind == "touch_south":
             actions.append({"type": "switch_room", "room": "now"})
         elif kind == "touch_east":
-            self._run_servo_sequence([(74, 0.4), (90, 0.0)])
+            self._run_relative_glance(+22, hold_s=0.30)
             self.set_state("INTERACTING", reason="touch_east", hold_s=1.8, choreograph=False)
         elif kind == "touch_west":
-            self._run_servo_sequence([(106, 0.4), (90, 0.0)])
+            self._run_relative_glance(-22, hold_s=0.30)
             self.set_state("INTERACTING", reason="touch_west", hold_s=1.8, choreograph=False)
 
         return actions
@@ -707,7 +858,8 @@ class CharacterDirector:
                 self._record_event("proactive", msg)
                 self.voice.post_async("/sfx", {"name": "notify"})
                 self.voice.post_async("/say", {"text": msg, "emotion": "HAPPY", "source": "proactive_health"})
-                self.set_state("HAPPY", reason="focus_break", hold_s=4.0, line=msg)
+                self.perform_servo_emote("stretch", force=True)
+                self.set_state("HAPPY", reason="focus_break", hold_s=4.5, choreograph=False, line=msg)
                 return {
                     "type": "proactive_reminder",
                     "title": "护眼与饮水提醒",

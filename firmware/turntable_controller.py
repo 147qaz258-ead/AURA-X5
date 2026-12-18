@@ -16,9 +16,14 @@ PWM_BOARD_PIN = 32
 PWM_HZ = 50
 
 
-def angle_to_duty(angle_deg: int) -> float:
-    """Initial 1–2 ms calibration; angles are targets, not measured positions."""
-    return (1000.0 + clamp_turntable_angle(angle_deg) * 1000.0 / 180.0) / 200.0
+def clamp_turntable_angle_float(angle_deg: float) -> float:
+    """Clamp requested angle strictly within cable-safe range [30.0, 150.0] keeping sub-degree precision."""
+    return max(float(MIN_SAFE_ANGLE), min(float(MAX_SAFE_ANGLE), float(angle_deg)))
+
+
+def angle_to_duty(angle_deg: float) -> float:
+    """Initial 1–2 ms calibration; supports sub-degree float angles for silky 50Hz easing."""
+    return (1000.0 + clamp_turntable_angle_float(angle_deg) * 1000.0 / 180.0) / 200.0
 
 
 class NativePWMBackend:
@@ -193,7 +198,12 @@ class TurntableController:
             self._error = str(exc)
         return self._last_accepted
 
-    def set_angle(self, angle_deg: int) -> int:
+    def set_angle(self, angle_deg: float) -> float:
+        if self.backend == 'pwm':
+            safe_f = round(clamp_turntable_angle_float(angle_deg), 2)
+            self.target_angle = safe_f
+            self._send(f"ANGLE:{safe_f:.2f}\n")
+            return safe_f
         safe = clamp_turntable_angle(angle_deg)
         self.target_angle = safe
         self._send(format_turntable_command("ANGLE", safe))

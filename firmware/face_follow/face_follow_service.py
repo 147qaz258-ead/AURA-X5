@@ -57,6 +57,8 @@ class FaceFollowService:
             rotate=settings.get("rotate", 0),
             tilt_deg=settings.get("tilt_deg", 0.0),
             flip_h=settings.get("flip_h", False),
+            zoom=settings.get("zoom", 1.0),
+            expand_tilt=settings.get("expand_tilt", True),
         )
         ctrl_restore = {k: settings[k] for k in PERSISTED_CTRL_KEYS if k in settings}
         if ctrl_restore:
@@ -158,13 +160,15 @@ class FaceFollowService:
         """Rotate the camera image (0/90/180/270 clockwise) and persist it."""
         return self.set_orientation(rotate=degrees)
 
-    def set_orientation(self, rotate=None, tilt_deg=None, flip_h=None) -> dict:
-        """Set camera orientation (coarse rotate, fine tilt, horizontal flip) and persist it."""
+    def set_orientation(self, rotate=None, tilt_deg=None, flip_h=None, zoom=None, expand_tilt=None) -> dict:
+        """Set camera orientation, framing zoom, and uncropped tilt mode, then persist."""
         with self._lock:
             applied = self.camera.set_orientation(
                 rotate=rotate,
                 tilt_deg=tilt_deg,
                 flip_h=flip_h,
+                zoom=zoom,
+                expand_tilt=expand_tilt,
             )
             save_settings(applied)
             return {"ok": True, **applied}
@@ -327,12 +331,16 @@ class FaceFollowService:
             with self._lock:
                 self.detections_total += len(faces)
 
-            new_angle = self.controller.step(out, width, now=t_detect)
-            if new_angle is not None:
-                result = self.servo.set_angle(new_angle, source=OWNER_AUTO)
-                if not result["ok"]:
-                    self._errors += 1
-                    self._last_error = f"servo: {result.get('error')}"
+            if getattr(self.servo, "is_auto_preempted", lambda _t=None: False)(t_detect):
+                # Yield smoothly during an embodied gesture reaction (e.g. swipe-to-flip glance)
+                self.controller.set_angle(self.servo.angle)
+            else:
+                new_angle = self.controller.step(out, width, now=t_detect)
+                if new_angle is not None:
+                    result = self.servo.set_angle(new_angle, source=OWNER_AUTO)
+                    if not result["ok"]:
+                        self._errors += 1
+                        self._last_error = f"servo: {result.get('error')}"
 
             # annotate for the dashboard
             try:

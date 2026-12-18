@@ -383,6 +383,37 @@ class NativeLlamaWorkerClient:
                 self._kill_locked()
                 raise
 
+    def decide(
+        self,
+        prompt: str,
+        system: str,
+        choices: list[str],
+    ) -> dict[str, Any]:
+        """LLM2Jev prefill-only logit decision (0 decode tokens) on the warm C++ worker."""
+        with self._lock:
+            proc = self._ensure_started_locked()
+            assert proc.stdin is not None and proc.stdout is not None
+            req = {
+                "id": f"dec-{uuid.uuid4().hex[:8]}",
+                "mode": "decide",
+                "system": system,
+                "prompt": prompt,
+                "choices": ",".join(str(c).strip() for c in choices if str(c).strip()),
+            }
+            try:
+                proc.stdin.write(json.dumps(req, ensure_ascii=False) + "\n")
+                proc.stdin.flush()
+                line = proc.stdout.readline().strip()
+                if not line:
+                    raise RuntimeError("aura_local_llm pipe closed unexpectedly")
+                resp = json.loads(line)
+                if not resp.get("ok"):
+                    raise RuntimeError(f"aura_local_llm decide error: {resp.get('error')}")
+                return resp
+            except Exception:
+                self._kill_locked()
+                raise
+
     def status(self) -> dict[str, Any]:
         with self._lock:
             running = self._proc is not None and self._proc.poll() is None
@@ -721,6 +752,26 @@ def serve_http(host: str = "127.0.0.1", port: int = 18082) -> None:
                 body = self._read_json()
             except Exception as exc:
                 self._send_json({"ok": False, "error": f"invalid_json: {exc}"}, 400)
+                return
+
+            if parsed.path == "/decide":
+                try:
+                    prompt = str(body.get("prompt") or "").strip()
+                    system = str(body.get("system") or "").strip()
+                    choices = body.get("choices") or ["A", "B", "C", "D", "E", "F"]
+                    if not prompt:
+                        self._send_json({"ok": False, "error": "prompt is required"}, 400)
+                        return
+                    if not isinstance(choices, list) or not choices:
+                        self._send_json({"ok": False, "error": "choices must be a non-empty list"}, 400)
+                        return
+                    if not engine.worker.available():
+                        self._send_json({"ok": False, "error": "worker_unavailable"}, 503)
+                        return
+                    res = engine.worker.decide(prompt=prompt, system=system, choices=[str(c) for c in choices])
+                    self._send_json(res, 200)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
                 return
 
             if parsed.path == "/distill":

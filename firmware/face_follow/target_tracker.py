@@ -46,8 +46,8 @@ class TargetTracker:
         frame_width: int = 320,
         frame_height: int = 240,
         lost_timeout: float = 3.0,
-        max_assoc_dist: float = 90.0,
-        smoothing: float = 0.45,
+        max_assoc_dist: float = 95.0,
+        smoothing: float = 0.68,
         lock_hits: int = 2,
     ) -> None:
         self.frame_width = frame_width

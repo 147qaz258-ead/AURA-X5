@@ -73,7 +73,7 @@ class SafetyGatedAgentCore:
         self.kill_latched = False
 
     def approve_current(self, physical_source: str) -> Optional[ActionProposal]:
-        if physical_source not in ("ec11_press", "xpt2046_touch", "hdmi_local_confirm"):
+        if physical_source not in ("ec11_press", "xpt2046_touch", "hdmi_local_confirm", "gesture_local_confirm"):
             raise PermissionError(f"Invalid approval source: {physical_source}")
         if self.kill_latched:
             raise RuntimeError("Kill-Switch latched; clear latch before approving new actions.")

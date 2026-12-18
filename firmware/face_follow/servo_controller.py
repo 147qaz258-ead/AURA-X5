@@ -47,6 +47,7 @@ class ServoController:
         self.rejected = 0
         self.last_error: Optional[str] = None
         self.output_active = False
+        self._preempt_auto_until = 0.0
 
     # ---- ownership -------------------------------------------------
     def claim(self, owner: str) -> None:
@@ -57,6 +58,18 @@ class ServoController:
         with self._lock:
             if self.owner == owner:
                 self.owner = OWNER_NONE
+
+    def preempt_auto(self, duration_s: float) -> None:
+        """Temporarily yield auto face-follow so an embodied gesture glance can finish cleanly."""
+        with self._lock:
+            until = time.monotonic() + max(0.0, float(duration_s))
+            if until > self._preempt_auto_until:
+                self._preempt_auto_until = until
+
+    def is_auto_preempted(self, now: Optional[float] = None) -> bool:
+        t = time.monotonic() if now is None else now
+        with self._lock:
+            return t < self._preempt_auto_until
 
     @property
     def available(self) -> bool:
@@ -81,7 +94,7 @@ class ServoController:
                 self.last_error = "PWM backend unavailable"
                 return {"ok": False, "error": self.last_error, "angle": self.angle}
 
-            target = max(self.min_angle, min(self.max_angle, int(round(angle))))
+            target = round(max(float(self.min_angle), min(float(self.max_angle), float(angle))), 2)
             try:
                 applied = self._tt.set_angle(target)
                 ok = self._tt.status().command_accepted is True
@@ -91,11 +104,12 @@ class ServoController:
                 self.last_error = str(exc)
                 return {"ok": False, "error": self.last_error, "angle": self.angle}
 
-            self.angle = applied if isinstance(applied, int) else target
+            self.angle = round(float(applied), 2) if isinstance(applied, (int, float)) else target
             self.commands += 1
             self.last_command_at = time.monotonic()
             self.output_active = True
-            if source:
+            # Preserve OWNER_AUTO when an agent gesture briefly preempts the servo.
+            if source and not (force and self.owner == OWNER_AUTO and source == "agent"):
                 self.owner = source
             return {"ok": bool(ok), "angle": self.angle, "error": self.last_error}
 

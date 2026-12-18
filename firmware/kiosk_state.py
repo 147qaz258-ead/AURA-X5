@@ -180,6 +180,7 @@ def decide_displayed(
     approval_id: str | None,
     *,
     paired_proposals: Any = None,
+    approved_by: str = "touch_7inch",
 ) -> dict[str, Any] | None:
     """Consume the visible offer before any I/O. Never turn a blocked decision into approval."""
     current = core.current_proposal()
@@ -194,9 +195,11 @@ def decide_displayed(
 
     source = state_dict.get("proposal_source")
     state_dict["approval_id"] = None
+    actor = str(approved_by or "touch_7inch")
+    core_actor = "gesture_local_confirm" if actor.startswith("gesture") else "hdmi_local_confirm"
 
     if source == "paired_proposal" and paired_proposals is not None:
-        result = paired_proposals.decide_local(decision, current.proposal_id, approved_by="touch_7inch")
+        result = paired_proposals.decide_local(decision, current.proposal_id, approved_by=actor)
         if not result.get("ok"):
             if core.current_proposal() is current:
                 core.reject_current()
@@ -209,10 +212,10 @@ def decide_displayed(
             append_history(state_dict, current.title, "REJECTED")
         else:
             if core.current_proposal() is current:
-                core.approve_current("hdmi_local_confirm")
+                core.approve_current(core_actor)
             state_dict["status_banner"] = "APPROVED"
             append_history(state_dict, current.title, "APPROVED")
-        return {"type": "decision", "decision": decision, "proposal_id": current.proposal_id}
+        return {"type": "decision", "decision": decision, "proposal_id": current.proposal_id, "approved_by": actor}
 
     if decision == "reject":
         core.reject_current()
@@ -220,7 +223,7 @@ def decide_displayed(
         append_history(state_dict, current.title, "REJECTED")
     else:
         try:
-            if core.approve_current("hdmi_local_confirm") is not current:
+            if core.approve_current(core_actor) is not current:
                 return None
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             state_dict["status_banner"] = f"BLOCKED ({type(exc).__name__})"
@@ -232,8 +235,9 @@ def decide_displayed(
                 "command": "dispatch_dsh",
                 "proposal_id": current.proposal_id,
                 "prompt": current.summary,
+                "approved_by": actor,
             }
-    return {"type": "decision", "decision": decision, "proposal_id": current.proposal_id}
+    return {"type": "decision", "decision": decision, "proposal_id": current.proposal_id, "approved_by": actor}
 
 
 def apply_proactive_notice(

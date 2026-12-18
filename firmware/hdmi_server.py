@@ -159,13 +159,14 @@ def _display_proposal(prop, *, voice_task: bool = False, proposal_source: str = 
     display_proposal(core, state_dict, prop, voice_task=voice_task, proposal_source=proposal_source)
 
 
-def _decide_displayed(decision, approval_id):
+def _decide_displayed(decision, approval_id, approved_by: str = "touch_7inch"):
     return decide_displayed(
         core,
         state_dict,
         decision,
         approval_id,
         paired_proposals=ACTIVE_PROPOSALS,
+        approved_by=approved_by,
     )
 
 
@@ -289,8 +290,19 @@ def start_http_server(port: int = 8080, *, calendar=None):
                             if _VOICE_LOOK_TEMP_FOLLOW:
                                 _VOICE_LOOK_UNTIL = time.monotonic() + 28.0
                     res = director.handle_event(ev, has_pending_proposal=_has_pending_proposal())
+                    is_local_sensor = self.client_address[0] in ("127.0.0.1", "::1")
                     for act in res.get("actions") or []:
-                        _execute_hub_action(act)
+                        if act.get("type") == "gesture_proposal_decision":
+                            if is_local_sensor:
+                                decided = _decide_displayed(
+                                    act.get("decision"),
+                                    state_dict.get("approval_id"),
+                                    approved_by=str(act.get("approved_by") or "gesture_sen0202"),
+                                )
+                                if decided is not None:
+                                    _schedule_coro(broadcast_json(decided))
+                        else:
+                            _execute_hub_action(act)
                     if not res.get("lightweight"):
                         _sync_character_state(res.get("snapshot"))
                         _schedule_coro(broadcast_state())

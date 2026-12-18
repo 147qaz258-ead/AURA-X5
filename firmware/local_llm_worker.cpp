@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -228,8 +229,12 @@ int main(int argc, char ** argv) {
         std::string req_id = "req";
         std::string sys_prompt;
         std::string user_prompt;
+        std::string req_mode = "generate";
+        std::string choices_csv;
         extract_json_string(line, "id", req_id);
         extract_json_string(line, "system", sys_prompt);
+        extract_json_string(line, "mode", req_mode);
+        extract_json_string(line, "choices", choices_csv);
         if (!extract_json_string(line, "prompt", user_prompt) || user_prompt.empty()) {
             std::printf("{\"id\":\"%s\",\"ok\":false,\"error\":\"missing_prompt\"}\n", json_escape(req_id).c_str());
             std::fflush(stdout);
@@ -303,6 +308,72 @@ int main(int argc, char ** argv) {
             continue;
         }
         auto t_prefill = std::chrono::steady_clock::now();
+
+        // LLM2Jev Prefill-only decision mode: 0 decode steps, exact softmax over candidate choice tokens.
+        if (req_mode == "decide" && !choices_csv.empty()) {
+            const float * logits = llama_get_logits_ith(ctx, -1);
+            int32_t n_vocab = llama_vocab_n_tokens(vocab);
+            std::vector<std::string> labels;
+            std::vector<float> raw_scores;
+            size_t start = 0;
+            while (start <= choices_csv.size()) {
+                size_t comma = choices_csv.find(',', start);
+                std::string lbl = (comma == std::string::npos)
+                    ? choices_csv.substr(start)
+                    : choices_csv.substr(start, comma - start);
+                if (!lbl.empty()) {
+                    auto ctoks = tokenize_text(vocab, lbl, false);
+                    float score = -1e9f;
+                    if (!ctoks.empty() && ctoks[0] >= 0 && ctoks[0] < n_vocab && logits != nullptr) {
+                        score = logits[ctoks[0]];
+                    }
+                    labels.push_back(lbl);
+                    raw_scores.push_back(score);
+                }
+                if (comma == std::string::npos) break;
+                start = comma + 1;
+            }
+            if (labels.empty()) {
+                std::printf("{\"id\":\"%s\",\"ok\":false,\"error\":\"empty_choices\"}\n", json_escape(req_id).c_str());
+                std::fflush(stdout);
+                continue;
+            }
+            float max_s = *std::max_element(raw_scores.begin(), raw_scores.end());
+            double sum_exp = 0.0;
+            std::vector<double> probs(labels.size(), 0.0);
+            for (size_t i = 0; i < labels.size(); ++i) {
+                probs[i] = std::exp(static_cast<double>(raw_scores[i] - max_s));
+                sum_exp += probs[i];
+            }
+            size_t best_idx = 0;
+            for (size_t i = 0; i < labels.size(); ++i) {
+                probs[i] = (sum_exp > 0.0) ? (probs[i] / sum_exp) : (1.0 / labels.size());
+                if (probs[i] > probs[best_idx]) best_idx = i;
+            }
+            std::string probs_json = "{";
+            for (size_t i = 0; i < labels.size(); ++i) {
+                if (i > 0) probs_json += ",";
+                char pbuf[64];
+                std::snprintf(pbuf, sizeof(pbuf), "\"%s\":%.4f", json_escape(labels[i]).c_str(), probs[i]);
+                probs_json += pbuf;
+            }
+            probs_json += "}";
+            auto t_end = std::chrono::steady_clock::now();
+            double prefill_ms = std::chrono::duration<double, std::milli>(t_prefill - t0).count();
+            double total_ms = std::chrono::duration<double, std::milli>(t_end - t0).count();
+            std::printf(
+                "{\"id\":\"%s\",\"ok\":true,\"mode\":\"decide\",\"choice\":\"%s\",\"confidence\":%.4f,\"probs\":%s,\"prompt_tokens\":%zu,\"cached_tokens\":%d,\"prefill_ms\":%.1f,\"total_ms\":%.1f}\n",
+                json_escape(req_id).c_str(),
+                json_escape(labels[best_idx]).c_str(),
+                probs[best_idx],
+                probs_json.c_str(),
+                turn_toks.size(),
+                reused_tokens,
+                prefill_ms,
+                total_ms);
+            std::fflush(stdout);
+            continue;
+        }
 
         // Build lightweight deterministic sampler
         llama_sampler_chain_params sparams = llama_sampler_chain_default_params();

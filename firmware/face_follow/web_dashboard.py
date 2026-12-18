@@ -187,8 +187,12 @@ class FaceFollowHTTP:
                 kwargs["tilt_deg"] = payload.get("tilt_deg")
             if "flip_h" in payload:
                 kwargs["flip_h"] = bool(payload.get("flip_h"))
+            if "zoom" in payload:
+                kwargs["zoom"] = payload.get("zoom")
+            if "expand_tilt" in payload:
+                kwargs["expand_tilt"] = bool(payload.get("expand_tilt"))
             if not kwargs:
-                self._follow_json({"ok": False, "error": "rotate, tilt_deg or flip_h is required"}, 400)
+                self._follow_json({"ok": False, "error": "rotate, tilt_deg, flip_h, zoom or expand_tilt is required"}, 400)
                 return True
             reply = svc.set_orientation(**kwargs)
             code = 200 if reply.get("ok") else 400
