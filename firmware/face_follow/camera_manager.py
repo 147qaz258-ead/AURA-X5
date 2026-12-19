@@ -479,12 +479,40 @@ class CameraManager:
                     self._device = dev
                     self._connected = True
                 print(f"[CameraManager] reading {dev} @ {self.baud}", flush=True)
+                # Watchdog: if no bytes arrive for this long after a successful
+                # open, the YB-MEV04 ESP32 firmware has hung (stream goes fully
+                # silent — no partial data, no errors). Pulse EN via DTR/RTS to
+                # hard-reset the module, then reopen.
+                SILENCE_LIMIT_S = 8.0
+                last_rx = time.monotonic()
+                ever_rx = False
                 try:
                     while not self._stop.is_set():
                         chunk = ser.read(16384)
                         if not chunk:
+                            if ever_rx and (time.monotonic() - last_rx) > SILENCE_LIMIT_S:
+                                print(
+                                    f"[CameraManager] stream silent >{SILENCE_LIMIT_S}s, "
+                                    "pulsing EN to reset module",
+                                    flush=True,
+                                )
+                                try:
+                                    # Assert then de-assert: EN is driven by DTR/RTS
+                                    # on this board; the pulse hard-resets the ESP32.
+                                    ser.dtr = True
+                                    ser.rts = True
+                                    time.sleep(0.2)
+                                    ser.dtr = False
+                                    ser.rts = False
+                                    last_rx = time.monotonic()
+                                except Exception:
+                                    pass
+                                continue
                             continue
                         now = time.monotonic()
+                        if not ever_rx:
+                            ever_rx = True
+                        last_rx = now
                         with self._lock:
                             self._rx_bytes += len(chunk)
                         buf.extend(chunk)
