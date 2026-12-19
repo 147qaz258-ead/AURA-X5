@@ -75,6 +75,25 @@ class FaceFollowService:
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
+        # BPU pose pipeline (optional): runs every Nth frame on the same camera
+        # stream. Loads lazily and degrades to disabled if BPU/model missing,
+        # so face-follow itself never depends on it.
+        # Import style note: hdmi_server runs with sys.path[0]=firmware/ (flat
+        # imports like "agent_core"), while tests run from aura_x5 root with
+        # the "firmware." package prefix. Support both.
+        self.pose_pipeline = None
+        self.pose_every_n = 10
+        self._pose_seq = 0
+        try:
+            try:
+                from firmware.yolo_pose_pipeline import YoloPosePipeline
+            except ImportError:
+                from yolo_pose_pipeline import YoloPosePipeline
+
+            self.pose_pipeline = YoloPosePipeline()
+        except Exception as exc:
+            print(f"[face-follow] pose pipeline unavailable: {exc}", flush=True)
+
         self._rendered: bytes = b""
         self._rendered_seq = -1
         self._last_seq = -1
@@ -342,6 +361,18 @@ class FaceFollowService:
                         self._errors += 1
                         self._last_error = f"servo: {result.get('error')}"
 
+            # BPU pose pipeline: every Nth frame, full YOLO11-Pose on the raw BGR.
+            # Non-fatal by design — a pose failure never affects face-follow.
+            if self.pose_pipeline is not None and self.pose_pipeline.available:
+                self._pose_seq += 1
+                if self._pose_seq >= self.pose_every_n:
+                    self._pose_seq = 0
+                    try:
+                        self.pose_pipeline.infer_bgr(bgr)
+                    except Exception as exc:
+                        self._errors += 1
+                        self._last_error = f"pose: {exc}"
+
             # annotate for the dashboard
             try:
                 if bgr is not None:
@@ -384,4 +415,9 @@ class FaceFollowService:
                 "last_error": self._last_error,
                 "target_lost": self.tracker.status().get("state") != "locked",
                 "calibration": self.calibrator.status(),
+                "pose": (
+                    self.pose_pipeline.status()
+                    if self.pose_pipeline is not None
+                    else {"available": False}
+                ),
             }

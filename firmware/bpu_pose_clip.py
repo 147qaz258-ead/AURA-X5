@@ -14,7 +14,10 @@ import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
-from firmware.bpu_vision import BPUUnavailableError, rgb_to_nv12_tensor
+try:
+    from firmware.bpu_vision import BPUUnavailableError, rgb_to_nv12_tensor
+except ImportError:  # flat import context (hdmi_server: sys.path[0]=firmware/)
+    from bpu_vision import BPUUnavailableError, rgb_to_nv12_tensor
 
 # COCO 17 keypoint indices
 KP_NOSE = 0
