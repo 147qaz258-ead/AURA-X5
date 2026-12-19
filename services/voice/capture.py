@@ -74,7 +74,10 @@ def decode_left_channel_16k(
             if usable == 0:
                 return []
             arr = np.frombuffer(chunk[:usable], dtype="<i4").reshape(-1, channels)
-            mono = arr[:, active_channel].astype(np.float32) * (1.0 / 2147483648.0)
+            # INMP441 24bit data is left-aligned in the 32bit I2S frame: shift down
+            # 8 bits before the float conversion, otherwise levels read 256x too high
+            # and glitch spikes drown the VAD floor (diagnosed 2026-12-19).
+            mono = (arr[:, active_channel] >> 8).astype(np.float32) * (1.0 / 2147483648.0)
         else:
             usable = (len(chunk) // (2 * channels)) * (2 * channels)
             if usable == 0:
@@ -93,7 +96,8 @@ def decode_left_channel_16k(
         cnt = len(chunk) // 4
         vals = struct.unpack(f"<{cnt}i", chunk[: cnt * 4])
         inv = 1.0 / 2147483648.0
-        mono_list = [vals[i] * inv for i in range(active_channel, cnt, channels)]
+        # Same 24bit-in-32bit-frame realignment as the numpy branch (see above).
+        mono_list = [(vals[i] >> 8) * inv for i in range(active_channel, cnt, channels)]
     else:
         cnt = len(chunk) // 2
         vals = struct.unpack(f"<{cnt}h", chunk[: cnt * 2])
@@ -121,6 +125,24 @@ class FloorMeasurement:
 
 def measure_floor(seconds: float = 1.2, device: str = CAPTURE_DEVICE) -> FloorMeasurement:
     """Record a short window and return the raw (un-gained) left-channel RMS distribution."""
+    for attempt in range(2):  # one retry on transient all-zero windows (I2S glitches)
+        levels: list[float] = _measure_floor_once(seconds, device)
+        if levels:
+            break
+    if not levels:
+        raise RuntimeError("capture produced no audio while measuring the noise floor")
+    levels.sort()
+    n = len(levels)
+    return FloorMeasurement(
+        raw_median=levels[n // 2],
+        raw_p90=levels[int(n * 0.9)],
+        raw_max=levels[-1],
+        chunks=n,
+    )
+
+
+def _measure_floor_once(seconds: float, device: str) -> list[float]:
+    """Single capture pass used by measure_floor; returns per-chunk RMS levels."""
     cmd = ["arecord", "-q", "-t", "raw", "-f", HW_FORMAT, "-r", str(HW_RATE), "-c", str(HW_CHANNELS), "-D", device]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     chunk_bytes = ((HW_RATE * 50) // 1000) * HW_CHANNELS * 4
@@ -141,16 +163,7 @@ def measure_floor(seconds: float = 1.2, device: str = CAPTURE_DEVICE) -> FloorMe
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
             proc.kill()
-    if not levels:
-        raise RuntimeError("capture produced no audio while measuring the noise floor")
-    levels.sort()
-    n = len(levels)
-    return FloorMeasurement(
-        raw_median=levels[n // 2],
-        raw_p90=levels[int(n * 0.9)],
-        raw_max=levels[-1],
-        chunks=n,
-    )
+    return levels
 
 
 def calibrate_gain(
