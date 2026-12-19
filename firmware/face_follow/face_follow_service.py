@@ -332,7 +332,7 @@ class FaceFollowService:
 
             try:
                 if bgr is not None:
-                    faces = self.detector.detect_bgr(bgr)
+                    faces = self.detector.detect_bgr(bgr, tracking=self.tracker.has_target)
                 else:
                     faces = self.detector.detect(frame.jpeg)
             except Exception as exc:

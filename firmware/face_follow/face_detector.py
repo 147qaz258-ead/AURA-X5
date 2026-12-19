@@ -24,9 +24,18 @@ DEFAULT_YUNET_PATHS = (
 
 
 class FaceDetector:
+    # Two-threshold design for a 4.67 fps UART camera: acquire a target at the
+    # stricter lock threshold, keep tracking it at the looser keep threshold.
+    # On soft 240x320 JPEG frames YuNet scores oscillate around 0.4-0.8 while
+    # the user is clearly present; a single 0.5 cut both misses acquisitions
+    # and drops valid tracks, which shows up as locked<->lost flapping.
+    LOCK_THRESHOLD = 0.45
+    KEEP_THRESHOLD = 0.35
+
     def __init__(self, yunet_path: Optional[str] = None, score_threshold: float = 0.5) -> None:
         self.backend = "none"
         self.score_threshold = score_threshold
+        self.keep_threshold = max(0.1, min(self.LOCK_THRESHOLD - 0.1, score_threshold - 0.1))
         self._yunet = None
         self._haar = None
         self._input_size = (320, 240)
@@ -71,10 +80,11 @@ class FaceDetector:
             return []
         return self.detect_bgr(img)
 
-    def detect_bgr(self, img: np.ndarray) -> List[Face]:
+    def detect_bgr(self, img: np.ndarray, tracking: bool = False) -> List[Face]:
         if not self.available:
             return []
         h, w = img.shape[:2]
+        threshold = self.keep_threshold if tracking else self.score_threshold
         with self._lock:
             if self._yunet is not None:
                 if (w, h) != self._input_size:
@@ -86,7 +96,7 @@ class FaceDetector:
                     for f in faces:
                         fx, fy, fw, fh = f[:4]
                         score = float(f[-1])
-                        if score < self.score_threshold:
+                        if score < threshold:
                             continue
                         x0 = max(0, int(fx))
                         y0 = max(0, int(fy))

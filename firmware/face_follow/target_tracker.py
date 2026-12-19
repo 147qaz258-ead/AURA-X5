@@ -45,9 +45,9 @@ class TargetTracker:
         self,
         frame_width: int = 320,
         frame_height: int = 240,
-        lost_timeout: float = 3.0,
-        max_assoc_dist: float = 95.0,
-        smoothing: float = 0.68,
+        lost_timeout: float = 1.5,
+        max_assoc_dist: float = 120.0,
+        smoothing: float = 0.8,
         lock_hits: int = 2,
     ) -> None:
         self.frame_width = frame_width
@@ -67,6 +67,11 @@ class TargetTracker:
     @property
     def track(self) -> Optional[Track]:
         return self._track
+
+    @property
+    def has_target(self) -> bool:
+        """True while any track exists (locked or within lost_timeout)."""
+        return self._track is not None
 
     def _pick_primary(self, faces: List[Face]) -> Optional[Face]:
         """Prefer the face nearest the frame centre, with a size tie-breaker."""
