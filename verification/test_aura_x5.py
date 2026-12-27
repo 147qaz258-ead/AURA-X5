@@ -15,8 +15,7 @@ from firmware.agent_core import ActionProposal, ProposalState, SafetyGatedAgentC
 from firmware.sensors_full import sht40_crc8, ws2812_color_for_state
 from firmware.display_ui import hit_test_touch
 from firmware.hid_actions import macro_ctrl_s, macro_win_l, release_report
-from host.pc_daemon import ScreenChangeDetector, FrameEvent
-from host.proactive_engine import ProactiveAgentEngine
+from host.pc_daemon import ScreenChangeDetector
 
 
 class TestAuraX5System(unittest.TestCase):
@@ -108,25 +107,10 @@ class TestAuraX5System(unittest.TestCase):
         self.assertEqual(ws2812_color_for_state("STANDBY", privacy_cut=True), (180, 20, 20))
         self.assertEqual(ws2812_color_for_state("APPROVED", privacy_cut=False), (20, 200, 80))
 
-    def test_multipage_touch_and_proactive_engine(self):
+    def test_multipage_touch_hit_testing(self):
         self.assertEqual(hit_test_touch(260, 20, "AGENT"), "page_HOME")
         self.assertEqual(hit_test_touch(340, 20, "HOME"), "page_SENSORS")
         self.assertEqual(hit_test_touch(120, 270, "AGENT"), "approve")
-        with tempfile.TemporaryDirectory() as td:
-            eng = ProactiveAgentEngine(log_path=Path(td) / "events.jsonl", dedup_cooldown_sec=60.0)
-            ev = FrameEvent("frame-000001", 100.0, "abc12345", 0.12, 1920, 1080)
-            prop = eng.evaluate_context(ev, "Visual Studio Code", now_ts=1000.0)
-            self.assertIsNotNone(prop)
-            self.assertEqual(prop.action_type, "hid_ctrl_s")
-            # Same window + action within 60s cooldown must be deduplicated
-            self.assertIsNone(eng.evaluate_context(ev, "Visual Studio Code", now_ts=1020.0))
-            # Sensitive password window must be blocked
-            self.assertIsNone(eng.evaluate_context(ev, "1Password - Vault", now_ts=1100.0))
-            res = eng.handle_physical_decision("approve", prop.proposal_id)
-            self.assertTrue(res["verified"])
-            ev_after = FrameEvent("frame-000002", 105.0, "def67890", 0.08, 1920, 1080)
-            post = eng.verify_post_action(prop.proposal_id, ev.sha256, ev_after)
-            self.assertTrue(post["post_action_verified"])
 
     def test_v3_7inch_console_stls_watertight(self):
         fit_v3 = ROOT / "mechanical" / "v3" / "fit_check_v3.json"
@@ -394,55 +378,15 @@ class TestAuraX5System(unittest.TestCase):
         hits = idx.search_by_vector([0.9, 0.1, 0.0, 0.0], top_k=1)
         self.assertEqual(hits[0].item_id, "m1")
 
-    def test_dsh_providers_and_rdk_bridge_no_hardcoded_keys(self):
+    def test_dsh_profile_providers_patch_present(self):
         repo_root = ROOT.parent
         providers_yml = (repo_root / "apps" / "dsh-profile" / "providers.patch.yml").read_text(encoding="utf-8")
         self.assertIn("zhipu:", providers_yml)
         self.assertIn("apiKeyEnv: ZHIPU_API_KEY", providers_yml)
         self.assertIn("glm-4v-flash", providers_yml)
 
-        bridge_dir = repo_root / "plugins" / "aura-rdk-bridge"
-        for fname in ("package.json", "cordis.patch.yml", "index.js"):
-            p = bridge_dir / fname
-            self.assertTrue(p.exists(), f"Missing {p}")
-        bridge_js = (bridge_dir / "index.js").read_text(encoding="utf-8")
-        for tool_name in (
-            "aura_push_card",
-            "aura_set_pet_state",
-            "aura_inspect_screen_vlm",
-            "aura_record_memory",
-            "aura_sync_taskboard",
-            "aura_request_safe_exec",
-        ):
-            self.assertIn(tool_name, bridge_js)
-
-    def test_active_watch_policy_multimonitor_and_static_dwell(self):
-        from host.pc_live_agent import ActiveWatchPolicy
-
-        policy = ActiveWatchPolicy(dwell_interval_sec=90.0)
-        # 1. Immediate initial baseline on connect
-        self.assertEqual(
-            policy.decide_trigger(has_pixel_diff=False, window_title="Paper.pdf", monitor_rect=(0, 0, 1920, 1080), now_ts=100.0),
-            "initial_baseline",
-        )
-        # 2. Static same window/monitor within 90s -> no spam
-        self.assertIsNone(
-            policy.decide_trigger(has_pixel_diff=False, window_title="Paper.pdf", monitor_rect=(0, 0, 1920, 1080), now_ts=130.0)
-        )
-        # 3. Switching to second monitor even with same title -> immediate trigger
-        self.assertEqual(
-            policy.decide_trigger(has_pixel_diff=False, window_title="Paper.pdf", monitor_rect=(1920, 0, 3840, 1080), now_ts=135.0),
-            "window_or_monitor_switch",
-        )
-        # 4. Remaining completely still for >= 90s -> static_dwell periodic check
-        self.assertEqual(
-            policy.decide_trigger(has_pixel_diff=False, window_title="Paper.pdf", monitor_rect=(1920, 0, 3840, 1080), now_ts=226.0),
-            "static_dwell",
-        )
-
-    def test_milestone2_and_4_calendar_input_obsidian_and_aura_v2_assets(self):
+    def test_milestone2_and_4_calendar_obsidian_and_aura_v2_assets(self):
         from host.calendar_bridge import CalendarBridge, extract_schedule_from_text
-        from host.input_executor import SafeDesktopInputExecutor
         from host.obsidian_bridge import ObsidianBridge
 
         # 1. Schedule extraction + SQLite calendar store
@@ -494,24 +438,14 @@ class TestAuraX5System(unittest.TestCase):
             hits = ob.search_notes("物理演出")
             self.assertEqual(len(hits), 1)
 
-        # 3. Safe input executor approval + bounds + kill-switch enforcement
-        exec_ = SafeDesktopInputExecutor(dry_run=True)
-        self.assertFalse(exec_.execute_hotkey("ctrl_s", approved=False).ok)
-        self.assertTrue(exec_.execute_hotkey("ctrl_s", approved=True).ok)
-        self.assertFalse(exec_.click_point(99999, 99999, approved=True).ok)
-        self.assertTrue(exec_.click_point(100, 100, approved=True).ok)
-        exec_.trigger_kill_switch()
-        self.assertFalse(exec_.execute_hotkey("ctrl_s", approved=True).ok)
-
-        # 4. Verify all 6 generated aura_v2 mascot PNG assets exist
+        # 3. Verify all 6 generated aura_v2 mascot PNG assets exist
         v2_dir = ROOT / "ui_web" / "assets" / "pets" / "aura_v2"
         for fname in ("idle.png", "peeking.png", "privacy.png", "pulling.png", "calendar_run.png", "working_happy.png"):
             p = v2_dir / fname
             self.assertTrue(p.exists() and p.stat().st_size > 10_000, f"Missing or invalid sprite: {p}")
 
-    def test_milestone5_ai_chat_archive_and_local_hub_state(self):
+    def test_milestone5_ai_chat_archive_import(self):
         from host.ai_chat_archive import import_ai_chat_archive
-        from host.local_hub import LocalAuraHubState
         from host.memory_store import MemoryStore
         from host.obsidian_bridge import ObsidianBridge
 
@@ -540,16 +474,6 @@ class TestAuraX5System(unittest.TestCase):
             self.assertEqual(res["obsidian_exported"], 1)
             self.assertTrue(Path(res["obsidian_files"][0]).exists())
             self.assertEqual(len(mem.search(query="RDK X5")), 1)
-
-            # 2. LocalAuraHubState schedule candidate extraction (never writes deprecated SQLite)
-            hub = LocalAuraHubState(memory_dir=td_path / "hub_mem", calendar_db=td_path / "hub_cal.db")
-            ev = hub.add_calendar_from_text("明天下午4点半跟进 AURA 演示")
-            self.assertEqual(ev["start_time"], "16:30")
-            self.assertFalse(ev["official_written"])
-            self.assertTrue(ev["review_required"])
-            self.assertFalse((td_path / "hub_cal.db").exists())
-            self.assertEqual(hub.state["active_skit"], "calendar_deliver")
-            self.assertGreaterEqual(hub.state["skit_nonce"], 1)
 
     def test_edge_ocr_reviewer_and_obsidian_locator(self):
         from firmware.edge_ocr_reviewer import EdgeOCRReviewer

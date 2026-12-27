@@ -1,4 +1,4 @@
-"""Exercise the real kiosk and host state machines without performing desktop actions."""
+"""Exercise the real kiosk and board proposal state machines without performing desktop actions."""
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -6,14 +6,12 @@ import unittest
 from unittest.mock import patch
 
 from firmware import hdmi_server as hub
-from host.proactive_engine import ProactiveAgentEngine, ProactiveProposal
 
 
 class ApprovalFlowTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.engine = ProactiveAgentEngine(log_path=Path(folder.name) / "events.jsonl")
         core = hub.SafetyGatedAgentCore(hid_kb_path=str(Path(folder.name) / "missing" / "hid"))
         self.enterContext(patch.object(hub, "core", core))
         self.enterContext(patch.dict(hub.state_dict, history=[], approval_id=None, privacy_shield=False))
@@ -54,20 +52,6 @@ class ApprovalFlowTest(unittest.TestCase):
         peer.remote_address = ("127.0.0.1", 22)
         peer.request_headers["Origin"] = "http://example.org"
         self.assertFalse(hub._local_kiosk(peer))
-
-    def test_host_rejects_missing_stale_replayed_and_rejected_ids(self):
-        for decision in ("approve", "reject"):
-            proposal = ProactiveProposal("id", "标题", "内容", "copy_clipboard", "frame", "test", 0,
-                                         clipboard_text="local")
-            self.engine.pending = {proposal.proposal_id: proposal}
-            decide = self.engine.handle_physical_decision
-            self.assertFalse(decide("approve")["verified"])
-            self.assertFalse(decide("approve", "other")["verified"])
-            self.assertFalse(decide("invalid", "id")["verified"])
-            result = decide(decision, "id")
-            self.assertTrue(result["verified"])
-            self.assertEqual(result.get("clipboard_text"), "local" if decision == "approve" else None)
-            self.assertFalse(decide("approve", "id")["verified"])
 
     def test_paired_proposal_projects_to_kiosk_and_accepts_touch_approval(self):
         from firmware.calendar_sync import CalendarSync

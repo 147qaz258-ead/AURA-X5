@@ -1,8 +1,8 @@
 """Authenticated AES-256-GCM client for talking to paired RDK X5 endpoints.
 
-Used by Python host helpers (`pc_live_agent.py`, `dsh_worker.py`) in place of
-legacy plaintext WebSocket writes. Reads `calendar-pairing.json` configured by
-the desktop console or via `AURA_PAIRING_FILE`.
+Used by Python host helpers and verification tests in place of legacy plaintext
+WebSocket writes. Reads `calendar-pairing.json` configured by the desktop console
+or via `AURA_PAIRING_FILE`.
 """
 from __future__ import annotations
 

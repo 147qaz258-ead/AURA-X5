@@ -68,7 +68,7 @@ aura_x5/
 │       ├── launch/aura_x5.launch.py       # One-command multi-node ROS 2 launch file
 │       └── config/aura_x5_params.yaml     # Pinned runtime parameters & safety thresholds
 ├── firmware/                              # Low-level RDK X5 drivers, BPU service, USB Gadget & UI servers
-├── host/                                  # PC companion screen change observer & proactive engine
+├── host/                                  # Deprecated read-only bridges (legacy calendar import, Obsidian, memory store)
 ├── ui_web/                                # Offline self-contained 60 FPS HDMI kiosk web UI
 ├── electronics/                           # KiCad 9.0.7 schematics/PCB, DRC=0 validation, BOM & Gerber zip
 ├── mechanical/                            # CadQuery 2.8.0 STEP assembly & watertight 3D-print STLs
@@ -132,21 +132,13 @@ Open the 60 FPS HDMI kiosk display on RDK X5:
 chromium-browser --kiosk --app=http://127.0.0.1:8080
 ```
 
-### 4. Start Host PC Proactive Observer
-```bash
-export AURA_RDK_WS="ws://192.168.128.10:8765"
-# Optional LLM context enrichment (runs deterministic rules if unset)
-# export MODELSCOPE_API_KEY="<your-key>"
-python3 host/pc_live_agent.py
-```
-
-### 5. Run Concurrent BPU Benchmark (Stage 3 Evidence)
+### 4. Run Concurrent BPU Benchmark (Stage 3 Evidence)
 ```bash
 # On RDK X5: runs continuous BPU inference + concurrent telemetry/UI loop for 35s
 python3 scripts/benchmark_bpu_concurrent.py --duration 35 --out docs/evidence/stage3/bpu_benchmark.json
 ```
 
-### 6. Safe Stop & Emergency Recovery
+### 5. Safe Stop & Emergency Recovery
 - **Emergency Stop (Physical)**: Press the **Kill-Switch** button (GPIO Pin 7). `SafetyGatedAgentCore.trigger_kill_switch()` immediately latches `kill_latched=True`, aborts all pending/active action queues, and writes an 8-byte all-zero release report (`0x00 * 8`) to `/dev/hidg0` so no keys ever stick.
 - **Graceful Shutdown**: Press `Ctrl+C` in the `ros2 launch` terminal (node shutdown hooks release HID keys and stop PWM fan/buzzer cleanly).
 - **Recovery After Kill-Switch**: Inspect the pending action log, clear the safety latch explicitly via `/aura/reset_kill_latch` ROS 2 service (or restart `safety_gate_node`), and verify `/dev/hidg0` is idle before resuming.
