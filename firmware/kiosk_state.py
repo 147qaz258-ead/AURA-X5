@@ -42,6 +42,8 @@ def build_initial_state(
         "approval_id": None,
         "proposal_id": None,
         "proposal_source": None,
+        "active_trace_id": None,
+        "card_buttons": [],
         "proposal_title": "早安~ 我已经准备好陪你工作啦",
         "proposal_summary": "我会默默记住你今天在忙的事情，顺手帮你整理报错、保存进度、汇总页面要点，并联动 DSH 替你分担后台任务。",
         "action_type": "standby",
@@ -149,9 +151,13 @@ def sanitize_state_for_client(state_dict: dict[str, Any], *, is_local_kiosk: boo
     if privacy:
         view["preview_b64"] = None
         view["approval_id"] = None
+        view["active_trace_id"] = None
+        view["card_buttons"] = []
         view["window_title"] = "隐私保护中"
     if not is_local_kiosk:
         view["approval_id"] = None
+        view["active_trace_id"] = None
+        view["card_buttons"] = []
         view["preview_b64"] = None
         view["memory_journal"] = []
         view["window_title"] = ""
@@ -230,6 +236,8 @@ def reset_kiosk_to_standby(
         approval_id=None,
         proposal_id=None,
         proposal_source=None,
+        active_trace_id=None,
+        card_buttons=[],
         proposal_title="",
         proposal_summary="",
         action_type="standby",
@@ -262,6 +270,7 @@ def expire_kiosk_card(
     state_dict: dict[str, Any],
     *,
     now: float | None = None,
+    on_feedback: Any = None,
 ) -> bool:
     """Auto-reset an expired pending/approved/blocked card back to quiet standby."""
     expires_at = float(state_dict.get("proposal_expires_at") or 0.0)
@@ -276,8 +285,18 @@ def expire_kiosk_card(
         return False
     reason = str(state_dict.get("proposal_expire_reason") or "done")
     title = str(state_dict.get("proposal_title") or state_dict.get("proposal_id") or "提案")
+    expired_pid = state_dict.get("proposal_id")
+    expired_tid = state_dict.get("active_trace_id")
     if reason == "snooze":
         append_history(state_dict, title, "SNOOZED")
+        if on_feedback is not None and (expired_tid or expired_pid):
+            on_feedback(
+                decision="snooze",
+                proposal_id=expired_pid,
+                trace_id=expired_tid,
+                actor="kiosk_timeout",
+                button_id=None,
+            )
     reset_kiosk_to_standby(core, state_dict)
     return True
 
@@ -290,10 +309,14 @@ def display_proposal(
     voice_task: bool = False,
     proposal_source: str = "ws_card",
     snooze_ttl_s: float = PROPOSAL_SNOOZE_TTL_S,
+    trace_id: str | None = None,
+    card_buttons: list[dict[str, str]] | None = None,
 ) -> None:
     core.replace_displayed(prop)
     state_dict["voice_task"] = voice_task
     state_dict["proposal_source"] = proposal_source
+    state_dict["active_trace_id"] = trace_id
+    state_dict["card_buttons"] = list(card_buttons or [])
     state_dict.update(
         proposal_id=prop.proposal_id,
         approval_id=secrets.token_hex(16),
@@ -304,6 +327,21 @@ def display_proposal(
     set_card_expiry(state_dict, snooze_ttl_s, reason="snooze")
 
 
+def _resolve_button_id(
+    decision: str,
+    explicit_button_id: str | None,
+    card_buttons: list[dict[str, Any]],
+) -> str | None:
+    if explicit_button_id:
+        return str(explicit_button_id)
+    intent_map = {"approve": "accept", "snooze": "snooze", "reject": "dismiss"}
+    target_intent = intent_map.get(decision)
+    for btn in card_buttons:
+        if isinstance(btn, dict) and btn.get("intent") == target_intent and btn.get("id"):
+            return str(btn["id"])
+    return None
+
+
 def decide_displayed(
     core: Any,
     state_dict: dict[str, Any],
@@ -312,6 +350,8 @@ def decide_displayed(
     *,
     paired_proposals: Any = None,
     approved_by: str = "touch_7inch",
+    on_feedback: Any = None,
+    button_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Consume the visible offer before any I/O. Never turn a blocked decision into approval."""
     current = core.current_proposal()
@@ -325,13 +365,26 @@ def decide_displayed(
         return None
 
     source = state_dict.get("proposal_source")
+    active_trace_id = state_dict.get("active_trace_id")
+    resolved_btn_id = _resolve_button_id(decision, button_id, list(state_dict.get("card_buttons") or []))
     state_dict["approval_id"] = None
     actor = str(approved_by or "touch_7inch")
     core_actor = "gesture_local_confirm" if actor.startswith("gesture") else "hdmi_local_confirm"
 
+    def _emit_feedback() -> None:
+        if on_feedback is not None and (active_trace_id or current.proposal_id):
+            on_feedback(
+                decision=decision,
+                proposal_id=current.proposal_id,
+                trace_id=active_trace_id,
+                actor=actor,
+                button_id=resolved_btn_id,
+            )
+
     if decision == "snooze":
         append_history(state_dict, current.title, "SNOOZED")
         reset_kiosk_to_standby(core, state_dict)
+        _emit_feedback()
         return {"type": "decision", "decision": "snooze", "proposal_id": current.proposal_id, "approved_by": actor}
 
     if source == "paired_proposal" and paired_proposals is not None:
@@ -365,6 +418,7 @@ def decide_displayed(
                     state_dict["status_banner"] = "APPROVED"
                     set_card_expiry(state_dict, PROPOSAL_PENDING_EXEC_TTL_S, reason="done")
                 append_history(state_dict, current.title, "APPROVED")
+        _emit_feedback()
         return {"type": "decision", "decision": decision, "proposal_id": current.proposal_id, "approved_by": actor}
 
     if decision == "reject":
@@ -382,6 +436,7 @@ def decide_displayed(
         append_history(state_dict, current.title, "APPROVED")
         if state_dict.get("voice_task"):
             reset_kiosk_to_standby(core, state_dict)
+            _emit_feedback()
             return {
                 "type": "host_command",
                 "command": "dispatch_dsh",
@@ -390,6 +445,7 @@ def decide_displayed(
                 "approved_by": actor,
             }
         reset_kiosk_to_standby(core, state_dict)
+    _emit_feedback()
     return {"type": "decision", "decision": decision, "proposal_id": current.proposal_id, "approved_by": actor}
 
 

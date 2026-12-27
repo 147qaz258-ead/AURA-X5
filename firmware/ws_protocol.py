@@ -201,7 +201,11 @@ async def handle_ws_message(
     if mtype == "ui_decision":
         if not local_kiosk(websocket):
             return
-        decision = decide_displayed(data.get("decision"), data.get("approval_id"))
+        btn_id = data.get("button_id")
+        try:
+            decision = decide_displayed(data.get("decision"), data.get("approval_id"), button_id=btn_id)
+        except TypeError:
+            decision = decide_displayed(data.get("decision"), data.get("approval_id"))
         if decision is not None:
             await broadcast_json(decision)
         await broadcast_state()

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "firmware"))
 from agent_core import ActionProposal, SafetyGatedAgentCore
 from agent_hub import AgentHubHTTP, AgentHubService
+from body_tools import BodyAtomicTools, BodyToolsHTTP, build_body_atomic_tools
 from bpu_vision import BPUUnavailableError, RDKX5BPUService
 from calendar_sync import CalendarHTTP, CalendarSync
 from character_director import CharacterDirector, VoiceControlClient
@@ -57,6 +58,7 @@ voice_client = VoiceControlClient()
 MAIN_LOOP = None
 ACTIVE_PROPOSALS: ProposalService | None = None
 ACTIVE_CALENDAR: CalendarSync | None = None
+ACTIVE_BODY_TOOLS: BodyAtomicTools | None = None
 
 
 def _schedule_coro(coro):
@@ -161,7 +163,12 @@ def _display_proposal(prop, *, voice_task: bool = False, proposal_source: str = 
     display_proposal(core, state_dict, prop, voice_task=voice_task, proposal_source=proposal_source)
 
 
-def _decide_displayed(decision, approval_id, approved_by: str = "touch_7inch"):
+def _record_kiosk_feedback(**kwargs) -> None:
+    if ACTIVE_BODY_TOOLS is not None:
+        ACTIVE_BODY_TOOLS.record_kiosk_feedback(**kwargs)
+
+
+def _decide_displayed(decision, approval_id, approved_by: str = "touch_7inch", button_id: str | None = None):
     return decide_displayed(
         core,
         state_dict,
@@ -169,6 +176,8 @@ def _decide_displayed(decision, approval_id, approved_by: str = "touch_7inch"):
         approval_id,
         paired_proposals=ACTIVE_PROPOSALS,
         approved_by=approved_by,
+        on_feedback=_record_kiosk_feedback,
+        button_id=button_id,
     )
 
 
@@ -218,7 +227,7 @@ def open_calendar():
 
 
 def start_http_server(port: int = 8080, *, calendar=None):
-    global ACTIVE_PROPOSALS, ACTIVE_CALENDAR
+    global ACTIVE_PROPOSALS, ACTIVE_CALENDAR, ACTIVE_BODY_TOOLS
     paired_calendar = calendar if calendar is not None else open_calendar()
     if getattr(paired_calendar, "on_activity", None) is None:
         paired_calendar.on_activity = _on_pc_activity
@@ -242,12 +251,19 @@ def start_http_server(port: int = 8080, *, calendar=None):
         camera_owner=camera_owner, hub_capabilities=hub_capabilities, voice_client=voice_client,
         schedule_coro=_schedule_coro, broadcast_json=broadcast_json, broadcast_state=broadcast_state,
     )
+    body_tools_service = build_body_atomic_tools(
+        core=core, state_dict=state_dict, calendar=paired_calendar, agent_hub=agent_hub_service,
+        hub_capabilities=hub_capabilities, director=director,
+        on_screen_changed=lambda: _schedule_coro(broadcast_state()),
+    )
+    ACTIVE_BODY_TOOLS = body_tools_service
 
-    class AuraHTTPHandler(AgentHubHTTP, FaceFollowHTTP, PairedBridgeHTTP, ProposalHTTP, CalendarHTTP, SimpleHTTPRequestHandler):
+    class AuraHTTPHandler(BodyToolsHTTP, AgentHubHTTP, FaceFollowHTTP, PairedBridgeHTTP, ProposalHTTP, CalendarHTTP, SimpleHTTPRequestHandler):
         calendar_sync = paired_calendar
         proposals = paired_proposals
         paired_bridge = bridge_service
         agent_hub = agent_hub_service
+        body_tools = body_tools_service
 
         def calendar_private(self):
             return bool(state_dict["privacy_shield"])
@@ -287,7 +303,7 @@ def start_http_server(port: int = 8080, *, calendar=None):
             return False
 
         def do_POST(self):
-            if self._agent_hub_post() or self._proposal_post() or self._bridge_post() or self.follow_post():
+            if self._body_tools_post() or self._agent_hub_post() or self._proposal_post() or self._bridge_post() or self.follow_post():
                 return
             if self.path == "/api/event":
                 if not self._require_private_client():
@@ -375,10 +391,10 @@ def start_http_server(port: int = 8080, *, calendar=None):
                 self._calendar_reply(200, reply, "application/octet-stream")
 
         def do_GET(self):
-            if self._agent_hub_get() or self.follow_get() or self._calendar_get():
+            if self._body_tools_get() or self._agent_hub_get() or self.follow_get() or self._calendar_get():
                 return
             if self.path.startswith("/api/status"):
-                expire_kiosk_card(core, state_dict)
+                expire_kiosk_card(core, state_dict, on_feedback=_record_kiosk_feedback)
                 refresh_connected_pc(state_dict, calendar=self.calendar_sync)
                 state_dict["soc_temp_c"] = read_soc_temp_c()
                 _sync_character_state()
@@ -483,7 +499,7 @@ async def telemetry_loop(calendar: CalendarSync):
     while True:
         await asyncio.sleep(3.0)
         tick_count += 1
-        expire_kiosk_card(core, state_dict)
+        expire_kiosk_card(core, state_dict, on_feedback=_record_kiosk_feedback)
         refresh_connected_pc(state_dict, calendar=calendar)
         camera_owner.tick()
         f_status = follow_service.status()
