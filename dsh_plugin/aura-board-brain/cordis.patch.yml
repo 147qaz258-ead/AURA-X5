@@ -1,0 +1,8 @@
+# AURA-X5 board-resident dsh plugin overlay (hardware self-contained inside aura_x5/)
+- insert:
+    - id: aura-board-brain
+      name: "@aura/dsh-plugin-board-brain"
+      config:
+        bodyBaseUrl: "http://127.0.0.1:18080"
+        wakeHost: "127.0.0.1"
+        wakePort: 3081

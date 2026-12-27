@@ -19,18 +19,17 @@ import os
 from pathlib import Path
 import re
 import secrets
-import subprocess
 import tempfile
 import threading
 import time
 from typing import Any, Callable, Optional
-import urllib.error
-import urllib.request
 import uuid
 
 if __package__:
+    from .body_tools import DEFAULT_DSH_WAKE_URL, send_dsh_wake_sync
     from .capability_registry import BoardCapabilityRegistry, CapabilityDescriptor
 else:
+    from body_tools import DEFAULT_DSH_WAKE_URL, send_dsh_wake_sync
     from capability_registry import BoardCapabilityRegistry, CapabilityDescriptor
 
 CST = timezone(timedelta(hours=8))
@@ -164,15 +163,13 @@ class ProactiveProposal:
 
 
 class ProactiveEngine:
-    """Thread-safe board-side proactive analyzer, approval queue, and DSH executor."""
+    """Thread-safe board-side encrypted proposal queue, approval state machine, and resident DSH wake bridge."""
 
     def __init__(
         self,
         store_path: str | Path = "/opt/aura_x5/data/proactive_proposals.json",
         env_file: str | Path = "/etc/aura.env",
-        dsh_bin: str = "/opt/node/bin/dsh",
-        dsh_patch: str = "/opt/aura_x5/config/dsh-providers.patch.yml",
-        dsh_home: str = "/opt/aura_x5/data/dsh",
+        dsh_wake_url: Optional[str] = None,
         on_update: Optional[Callable[[ProactiveProposal], None]] = None,
         max_items: int = 40,
         auto_dedupe_window_s: float = 45.0,
@@ -181,9 +178,7 @@ class ProactiveEngine:
     ) -> None:
         self.store_path = Path(store_path)
         self.env_file = Path(env_file)
-        self.dsh_bin = dsh_bin
-        self.dsh_patch = dsh_patch
-        self.dsh_home = dsh_home
+        self.dsh_wake_url = dsh_wake_url or os.environ.get("AURA_DSH_WAKE_URL") or DEFAULT_DSH_WAKE_URL
         self.on_update = on_update
         self.max_items = max_items
         self.auto_dedupe_window_s = auto_dedupe_window_s
@@ -197,11 +192,11 @@ class ProactiveEngine:
         self.capabilities.register(
             CapabilityDescriptor(
                 id="cap.board.dispatch_dsh",
-                name="板端 DSH 任务执行",
+                name="常驻 DSH 任务唤醒",
                 category="cloud",
                 risk_level="external",
-                description="在 RDK X5 本地运行 @deepseek-ai/dsh 执行已批准任务",
-                handler=self._cap_run_dsh,
+                description="将已批准任务通过本机回环 /wake 投递给板端常驻 dsh 中枢执行",
+                handler=self._cap_wake_resident_dsh,
                 requires_approval=True,
             )
         )
@@ -228,27 +223,26 @@ class ProactiveEngine:
         if len(proposal.audit_events) > 16:
             proposal.audit_events = proposal.audit_events[-16:]
 
-    def _cap_run_dsh(self, args: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+    def _cap_wake_resident_dsh(self, args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         prompt = str(args.get("prompt") or "").strip()
+        proposal_id = str(args.get("proposal_id") or "")
         started = time.monotonic()
-        env = dict(os.environ)
-        env.update(load_env_file(self.env_file))
-        env["PATH"] = f"/opt/node/bin:/usr/local/bin:/usr/bin:/bin:{env.get('PATH', '')}"
-        env["HOME"] = "/root"
-        env["DSH_HOME"] = self.dsh_home
-        proc = subprocess.run(
-            [self.dsh_bin, "--profile", "headless", "--patch", self.dsh_patch, prompt],
-            capture_output=True,
-            text=True,
-            timeout=90,
-            env=env,
+        res = send_dsh_wake_sync(
+            "approved_dsh_task",
+            source="proactive_engine",
+            payload={
+                "proposal_id": proposal_id,
+                "prompt": prompt,
+                "approved_by": ctx.get("approved_by") or "user",
+            },
+            wake_url=self.dsh_wake_url,
+            timeout_s=2.0,
         )
         elapsed_ms = int((time.monotonic() - started) * 1000)
         return {
-            "ok": proc.returncode == 0 and bool((proc.stdout or "").strip()),
-            "returncode": proc.returncode,
-            "stdout": (proc.stdout or "").strip(),
-            "stderr": (proc.stderr or "").strip(),
+            "ok": bool(res.get("ok")),
+            "trace_id": str(res.get("trace_id") or ""),
+            "error": str(res.get("error") or ""),
             "elapsed_ms": elapsed_ms,
         }
 
@@ -579,9 +573,24 @@ class ProactiveEngine:
                 else:
                     self._append_audit(target, "approved", approved_by, target.action_type)
                     if target.action_type == "dispatch_dsh":
-                        target.status = "running_on_board"
-                        target.result_text = "已批准，地瓜派板端 DSH 正在执行..."
-                        self._append_audit(target, "executing", "board_registry", "cap.board.dispatch_dsh")
+                        prompt = str(target.action_payload.get("prompt") or target.summary or target.title).strip()
+                        res = self.capabilities.invoke(
+                            "cap.board.dispatch_dsh",
+                            {"proposal_id": target.id, "prompt": prompt},
+                            source="proactive_engine",
+                            approved_by=approved_by,
+                        )
+                        if res.get("ok"):
+                            target.status = "executed"
+                            target.dsh_output = str(res.get("trace_id") or "")
+                            target.result_text = f"已交由板端常驻 dsh 执行（{res.get('elapsed_ms', 0)}ms）"
+                            self._append_audit(target, "side_effect_recorded", "cap.board.dispatch_dsh", target.dsh_output or "woke")
+                            self._append_audit(target, "verified", "cap.board.dispatch_dsh", target.result_text)
+                        else:
+                            target.status = "failed"
+                            target.error_detail = str(res.get("error") or "resident_dsh_unreachable")[:500]
+                            target.result_text = f"板端常驻 dsh 唤醒失败（{target.error_detail[:80]}）"
+                            self._append_audit(target, "failed", "cap.board.dispatch_dsh", target.error_detail)
                         self._save_locked()
                     elif target.action_type == "notify_only":
                         res = self.capabilities.invoke(
@@ -603,53 +612,7 @@ class ProactiveEngine:
                 raise
 
         self._notify(target)
-        if dec == "approve" and target.action_type == "dispatch_dsh":
-            threading.Thread(
-                target=self._run_board_dsh_task,
-                args=(target.id,),
-                daemon=True,
-                name=f"aura-dsh-exec-{target.id[-6:]}",
-            ).start()
-
         return {"ok": True, "proposal": target.to_dict()}
-
-    def _run_board_dsh_task(self, proposal_id: str) -> None:
-        proposal = self.get_proposal(proposal_id)
-        if proposal is None:
-            return
-        prompt = str(proposal.action_payload.get("prompt") or proposal.summary or proposal.title).strip()
-        try:
-            res = self.capabilities.invoke(
-                "cap.board.dispatch_dsh",
-                {"prompt": prompt},
-                source="proactive_engine",
-                approved_by=proposal.approved_by,
-            )
-            with self._lock:
-                if res.get("ok"):
-                    proposal.status = "executed"
-                    proposal.dsh_output = str(res.get("stdout") or "")[:3000]
-                    proposal.result_text = f"板端 DSH 执行完成（{res.get('elapsed_ms', 0)}ms）"
-                    self._append_audit(proposal, "side_effect_recorded", "cap.board.dispatch_dsh", "dsh stdout received")
-                    self._append_audit(proposal, "verified", "cap.board.dispatch_dsh", proposal.result_text)
-                else:
-                    proposal.status = "failed"
-                    detail = res.get("stderr") or res.get("stdout") or res.get("error") or f"exit={res.get('returncode')}"
-                    proposal.error_detail = str(detail)[:500]
-                    reason = res.get("error") or f"exit={res.get('returncode')}"
-                    proposal.result_text = f"板端 DSH 执行失败（{reason}）"
-                    self._append_audit(proposal, "failed", "cap.board.dispatch_dsh", proposal.error_detail)
-                proposal.updated_at = _now_iso()
-                self._save_locked()
-        except Exception as exc:
-            with self._lock:
-                proposal.status = "failed"
-                proposal.error_detail = f"{type(exc).__name__}: {exc}"
-                proposal.result_text = "板端 DSH 执行异常"
-                self._append_audit(proposal, "failed", "cap.board.dispatch_dsh", proposal.error_detail)
-                proposal.updated_at = _now_iso()
-                self._save_locked()
-        self._notify(proposal)
 
     def complete(
         self,

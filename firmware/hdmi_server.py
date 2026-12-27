@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "firmware"))
 from agent_core import ActionProposal, SafetyGatedAgentCore
 from agent_hub import AgentHubHTTP, AgentHubService
-from body_tools import BodyAtomicTools, BodyToolsHTTP, build_body_atomic_tools
+from body_tools import BodyAtomicTools, BodyToolsHTTP, build_body_atomic_tools, notify_dsh_wake
 from bpu_vision import BPUUnavailableError, RDKX5BPUService
 from calendar_sync import CalendarHTTP, CalendarSync
 from character_director import CharacterDirector, VoiceControlClient
@@ -323,6 +323,7 @@ def start_http_server(port: int = 8080, *, calendar=None):
                     if not res.get("lightweight"):
                         _sync_character_state(res.get("snapshot"))
                         _schedule_coro(broadcast_state())
+                    notify_dsh_wake("sensor_event", source="api_event", payload=ev)
                 except Exception as exc:
                     return self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 400)
                 return self._send_json({"ok": True, "state": director.state})
@@ -495,7 +496,7 @@ async def ws_handler(websocket):
 
 
 async def telemetry_loop(calendar: CalendarSync):
-    tick_count = 0
+    tick_count, last_cal_fp = 0, None
     while True:
         await asyncio.sleep(3.0)
         tick_count += 1
@@ -510,6 +511,10 @@ async def telemetry_loop(calendar: CalendarSync):
         else:
             state_dict["user_present"] = None
         cal_events = calendar.status(private=bool(state_dict["privacy_shield"]))["events"]
+        cal_fp = tuple((e.get("id"), e.get("date"), e.get("start_time")) for e in cal_events[:20])
+        if last_cal_fp is not None and cal_fp != last_cal_fp:
+            notify_dsh_wake("calendar_changed", source="telemetry_loop", payload={"count": len(cal_events)})
+        last_cal_fp = cal_fp
         await asyncio.to_thread(
             director.observe_vision,
             f_status,

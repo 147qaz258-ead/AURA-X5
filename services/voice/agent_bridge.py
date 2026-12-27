@@ -3,7 +3,7 @@
 All legacy hardcoded keyword intent tables, inline `[ACT:...]` tag hacks, duplicate LLM
 backends (`LocalQwenBackend`, `DeepSeekBackend`, `RuleBackend`, `VisionBackend`), and
 hidden fallback routers have been removed. Every utterance goes directly through the
-single central `AutonomousOrchestrator` (`POST /api/agent/chat`) so prompts, recalled
+single central resident `dsh` brain (via `POST /api/agent/chat` -> loopback `/wake`) so prompts, recalled
 memories, native tool calls, delegations, and failures are 100% white-box visible.
 """
 from __future__ import annotations
@@ -174,7 +174,7 @@ class AgentRouter:
         return None
 
     def ask_stream(self, user_text: str, timeout: float = 85.0) -> Iterator[Dict[str, Any]]:
-        """Send utterance directly to the central AutonomousOrchestrator (zero silent fallback)."""
+        """Send utterance directly to the board-resident dsh brain via /api/agent/chat (zero silent fallback)."""
         t0 = time.monotonic()
         try:
             res = self.hub._post_json("/api/agent/chat", {"text": user_text, "source": "voice"}, timeout=timeout)

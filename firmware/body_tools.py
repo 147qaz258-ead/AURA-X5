@@ -14,10 +14,13 @@ invocation/decision is persisted in `BlackboxTraceLogger` keyed by `trace_id`.
 from __future__ import annotations
 
 import json
+import os
 import secrets
+import threading
 import time
 from typing import Any, Callable, Optional
 from urllib.parse import parse_qs, urlparse
+import urllib.request
 
 if __package__:
     from .agent_core import ActionProposal
@@ -772,4 +775,92 @@ def build_body_atomic_tools(
         timeline_note_writer=_write_note,
         on_screen_changed=on_screen_changed,
     )
+
+
+DEFAULT_DSH_WAKE_URL = "http://127.0.0.1:3081/wake"
+
+
+def _resolve_loopback_wake_url(wake_url: Optional[str] = None) -> str:
+    raw = str(wake_url or os.environ.get("AURA_DSH_WAKE_URL") or DEFAULT_DSH_WAKE_URL).strip()
+    parsed = urlparse(raw)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "http" or host not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError(f"dsh wake URL must target loopback HTTP, got: {raw}")
+    return raw
+
+
+def send_dsh_wake_sync(
+    signal_type: str,
+    *,
+    source: str,
+    payload: Optional[dict[str, Any]] = None,
+    trace_id: Optional[str] = None,
+    wait: bool = False,
+    wake_url: Optional[str] = None,
+    timeout_s: float = 1.5,
+) -> dict[str, Any]:
+    """Send an objective signal to the board-resident `dsh` loopback /wake endpoint."""
+    try:
+        url = _resolve_loopback_wake_url(wake_url)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    body: dict[str, Any] = {
+        "signal_type": str(signal_type or "board_signal"),
+        "source": str(source or "board"),
+        "payload": dict(payload or {}),
+        "wait": bool(wait),
+    }
+    if trace_id:
+        body["trace_id"] = str(trace_id)
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=float(timeout_s)) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def notify_dsh_wake(
+    signal_type: str,
+    *,
+    source: str,
+    payload: Optional[dict[str, Any]] = None,
+    trace_id: Optional[str] = None,
+    wake_url: Optional[str] = None,
+    timeout_s: float = 1.5,
+) -> None:
+    """Non-blocking fire-and-forget wake signal so an offline dsh never stalls kiosk rendering."""
+    threading.Thread(
+        target=send_dsh_wake_sync,
+        args=(signal_type,),
+        kwargs={
+            "source": source,
+            "payload": payload,
+            "trace_id": trace_id,
+            "wait": False,
+            "wake_url": wake_url,
+            "timeout_s": timeout_s,
+        },
+        name="aura-dsh-wake",
+        daemon=True,
+    ).start()
+
+
+def probe_resident_dsh_health(wake_url: Optional[str] = None, timeout_s: float = 0.4) -> bool:
+    """Check whether the board-resident `dsh` loopback wake server is reachable."""
+    try:
+        url = _resolve_loopback_wake_url(wake_url)
+        parsed = urlparse(url)
+        health_url = f"http://{parsed.netloc}/health"
+        with urllib.request.urlopen(health_url, timeout=float(timeout_s)) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            return bool(isinstance(data, dict) and data.get("ok") and data.get("resident"))
+    except Exception:
+        return False
+
 

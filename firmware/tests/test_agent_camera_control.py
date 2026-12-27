@@ -236,7 +236,7 @@ class AgentCameraControlTests(unittest.TestCase):
         self.assertTrue(p2["ok"])
         self.assertFalse(self.follow.started)
 
-    def test_agent_hub_camera_tools_look_scan_and_memory_writeback(self) -> None:
+    def test_agent_hub_camera_capabilities_and_trace_without_parallel_vlm(self) -> None:
         hub = AgentHubService(
             calendar_sync=_FakeCalendar(),
             state_dict=self.state_dict,
@@ -253,61 +253,34 @@ class AgentCameraControlTests(unittest.TestCase):
             event_stream=self.events,
             wakeup_scheduler=self.wakeups,
         )
-        # Stub VLM & memory ingest to test full AgentHubService tool pipeline offline
-        hub._analyze_jpeg_with_vlm = lambda _jpeg, q: {"ok": True, "description": f"看到桌面有一杯咖啡（针对：{q}）"}  # type: ignore[method-assign]
-        saved_memories = []
-        hub.ingest_memory = lambda **kw: (saved_memories.append(kw) or {"ok": True, "memory": {"id": "mem-cam-1"}})  # type: ignore[method-assign]
+        # Verify AgentHubService no longer hosts parallel LLM/VLM routing
+        self.assertFalse(hasattr(hub, "orchestrator"))
+        self.assertFalse(hasattr(hub, "_analyze_jpeg_with_vlm"))
 
-        # 1) camera_look wakes camera, analyzes, saves memory with thumbnail, and auto-sleeps
-        look_res = hub._execute_tool(
-            "camera_look",
-            {"question": "桌面上有什么", "save_memory": True, "keep_open": False},
-        )
-        self.assertTrue(look_res["ok"])
-        self.assertIn("咖啡", look_res["description"])
-        self.assertTrue(look_res["woke_temporarily"])
-        self.assertTrue(look_res["slept_after"])
-        self.assertTrue(look_res["memory_saved"])
-        self.assertTrue(len(look_res["thumbnail_b64"]) > 10)
-        self.assertEqual(len(saved_memories), 1)
-        self.assertEqual(saved_memories[0]["source_type"], "camera_vision")
-        self.assertFalse(self.follow.started)
-
-        # 2) camera_control(start_follow) wakes camera and enables auto follow
-        follow_res = hub._execute_tool(
-            "camera_control",
-            {"action": "start_follow", "reason": "用户说跟着我看"},
+        # 1) BoardCapabilityRegistry cap.board.camera wakes camera and enables auto follow
+        follow_res = self.registry.invoke(
+            "cap.board.camera",
+            {"op": "start_follow", "actor": "dsh_central_brain", "reason": "开启视觉跟随"},
+            source="test",
         )
         self.assertTrue(follow_res["ok"])
         self.assertTrue(self.follow.started)
         self.assertEqual(self.follow.mode, "auto")
 
-        # 3) camera_control(stop_follow, close_when_idle=True) returns to standby
-        stop_res = hub._execute_tool(
-            "camera_control",
-            {"action": "stop_follow", "close_when_idle": True, "reason": "结束跟随"},
+        # 2) stop_follow(close_when_idle=True) returns camera to standby
+        stop_res = self.registry.invoke(
+            "cap.board.camera",
+            {"op": "stop_follow", "close_when_idle": True, "actor": "dsh_central_brain", "reason": "结束跟随"},
+            source="test",
         )
         self.assertTrue(stop_res["ok"])
         self.assertEqual(self.follow.mode, "idle")
         self.assertFalse(self.follow.started)
 
-        # 4) camera_control(scan_scene) coordinates servo & camera then returns to standby
-        scan_res = hub._execute_tool(
-            "camera_control",
-            {"action": "scan_scene", "question": "环视桌面找用户", "reason": "用户让环视一下"},
-        )
-        self.assertTrue(scan_res["ok"])
-        self.assertEqual(len(scan_res["angles_scanned"]), 3)
-        self.assertIn("咖啡", scan_res["description"])
-        self.assertFalse(self.follow.started)
-
-        # 5) overview & context expose real camera ownership & trace
+        # 3) overview exposes real camera ownership & trace
         ov = hub.overview()
         self.assertEqual(ov["camera"]["policy"], POLICY_AGENT_ONLY)
         self.assertGreater(len(ov["camera"]["trace"]), 0)
-        ctx = hub._gather_context("看看前面")
-        self.assertEqual(ctx["camera_policy"], POLICY_AGENT_ONLY)
-        self.assertEqual(ctx["camera_state"], "standby")
         snap = self.events.active_workers_snapshot()
         self.assertTrue(any(s["id"] == "camera_controller" for s in snap["stations"]))
 

@@ -6,8 +6,10 @@ import threading
 import time
 
 if __package__:
+    from .body_tools import notify_dsh_wake, probe_resident_dsh_health
     from .proactive_engine import ProactiveEngine
 else:
+    from body_tools import notify_dsh_wake, probe_resident_dsh_health
     from proactive_engine import ProactiveEngine
 
 REQUEST = b"aura-proposal-request/1"
@@ -116,9 +118,19 @@ class ProposalService:
             proposals = engine.list_proposals(limit=40)
             return {"ok": True, "proposals": proposals,
                     "pending": next((p for p in proposals if p["status"] == "pending_approval"), None),
-                    "board_dsh_active": os.access(engine.dsh_bin, os.X_OK) and os.path.isfile(engine.dsh_patch)}
+                    "board_dsh_active": probe_resident_dsh_health(engine.dsh_wake_url)}
         if op == "observe":
             sp = args.get("structured_proposal")
+            notify_dsh_wake(
+                "proposal_observed",
+                source="proposal_rpc",
+                payload={
+                    "window_title": str(args.get("window_title") or "")[:120],
+                    "process_name": str(args.get("process_name") or "")[:64],
+                    "source": str(args.get("source") or "pc_panel")[:32],
+                },
+                wake_url=engine.dsh_wake_url,
+            )
             return engine.observe(window_title=args.get("window_title", ""),
                                   process_name=args.get("process_name", ""),
                                   text_excerpt=args.get("text_excerpt", ""),

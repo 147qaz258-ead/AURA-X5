@@ -1,0 +1,13 @@
+{
+  "name": "@aura/dsh-plugin-board-brain",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AURA-X5 board-resident dsh central brain Cordis plugin: registers 4 atomic body tools and exposes loopback /wake for AgentLoop takeover.",
+  "main": "./index.js",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

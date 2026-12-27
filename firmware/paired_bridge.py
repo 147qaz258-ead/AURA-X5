@@ -13,8 +13,10 @@ import time
 from typing import Any, Callable
 
 if __package__:
+    from .body_tools import notify_dsh_wake
     from .kiosk_state import mark_pc_seen
 else:
+    from body_tools import notify_dsh_wake
     from kiosk_state import mark_pc_seen
 
 BRIDGE_REQUEST_AAD = b"aura-bridge-request/1"
@@ -124,6 +126,8 @@ class PairedBridgeService:
                 self.servo_owner.center(source="agent", force=True)
             self.sync_turntable()
             self.schedule_broadcast()
+            if data.get("window_title") and not self.state_dict["privacy_shield"]:
+                notify_dsh_wake("pc_window_heartbeat", source="paired_bridge", payload={"window_title": self.state_dict["window_title"]})
             return {"ok": True, "privacy_shield": bool(self.state_dict["privacy_shield"])}
 
         if op == "memory_sync":

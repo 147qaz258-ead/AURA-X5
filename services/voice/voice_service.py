@@ -41,7 +41,7 @@ from capture import EchoAwareBargeIn, StreamingVAD, VadConfig, calibrate_gain
 from event_bus import BUS
 from sound_fx import SoundFX
 
-DEFAULT_SYSTEM_PROMPT = ""  # Managed centrally by firmware/autonomous_orchestrator.py
+DEFAULT_SYSTEM_PROMPT = ""  # Managed centrally by board-resident dsh plugin (dsh_plugin/aura-board-brain)
 
 NOISE_ONLY_RE = re.compile(r"^[\s，。！？,.!?;；：:、~～\-—·…\"'“”‘’嗯啊哦呃唔唉哈呀呢吧嘛]+$")
 WAKE_KEYWORDS = (
