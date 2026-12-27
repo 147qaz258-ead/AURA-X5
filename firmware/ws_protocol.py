@@ -28,6 +28,7 @@ async def handle_ws_message(
     director: Any,
     follow_service: Any,
     servo_owner: Any,
+    camera_owner: Any = None,
     voice_client: Any,
     local_kiosk: Callable[[Any], bool],
     display_proposal: Callable[..., None],
@@ -58,7 +59,10 @@ async def handle_ws_message(
             state_dict["preview_b64"] = None
             state_dict["status_banner"] = "PRIVACY SHIELD"
             state_dict["pet_mood"] = "privacy"
-            if follow_service.mode == "auto":
+            if camera_owner is not None:
+                camera_owner.enforce_safety(reason="隐私护盾开启，强制关闭摄像头")
+                state_dict["camera_control"] = camera_owner.status()
+            elif follow_service.mode == "auto":
                 follow_service.set_mode("idle")
             servo_owner.set_angle(145, source="agent", force=True)
         elif servo_owner.angle == 145:
@@ -114,16 +118,8 @@ async def handle_ws_message(
         if isinstance(data.get("memory_journal"), list) and data["memory_journal"]:
             state_dict["memory_journal"] = data["memory_journal"][:15]
         else:
-            agent_map = {
-                "hid_ctrl_s": "编程助手",
-                "inspect_error": "排错助手",
-                "summarize_page": "速读秘书",
-                "focus_break": "健康管家",
-                "copy_clipboard": "剪贴助手",
-                "dispatch_dsh": "DSH 执行官",
-            }
             append_memory(
-                agent_map.get(state_dict["action_type"], "记忆管家"),
+                str(data.get("provider") or "中枢智能"),
                 state_dict["memory_note"] or f"{state_dict['window_title'][:18]} · {state_dict['proposal_title'][:28]}",
                 scene=state_dict["scene"],
             )

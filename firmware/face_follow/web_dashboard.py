@@ -23,6 +23,7 @@ class FaceFollowHTTP:
     """Mix into the AURA-X5 HTTP handler; sets `follow_service` at class level."""
 
     follow_service: Optional[FaceFollowService] = None
+    camera_owner = None
 
     # ---- helpers ---------------------------------------------------
     def _follow_json(self, obj: dict, status: int = 200) -> None:
@@ -64,9 +65,12 @@ class FaceFollowHTTP:
             return True
 
         if self.path.startswith("/follow/snapshot.jpg"):
+            if self.camera_owner is not None and self.camera_owner.is_blocked():
+                self.send_error(403, "camera blocked by privacy shield or kill switch")
+                return True
             jpg = svc.rendered_jpeg() or svc.raw_jpeg()
             if not jpg:
-                self.send_error(503, "no frame yet")
+                self.send_error(503, "camera standby or no frame yet")
                 return True
             self.send_response(200)
             self.send_header("Content-Type", "image/jpeg")
@@ -77,6 +81,9 @@ class FaceFollowHTTP:
             return True
 
         if self.path.startswith("/follow/stream"):
+            if self.camera_owner is not None and self.camera_owner.is_blocked():
+                self.send_error(403, "camera blocked by privacy shield or kill switch")
+                return True
             self.send_response(200)
             self.send_header("Age", "0")
             self.send_header("Cache-Control", "no-cache, private")
@@ -86,6 +93,8 @@ class FaceFollowHTTP:
             last = b""
             try:
                 while True:
+                    if self.camera_owner is not None and self.camera_owner.is_blocked():
+                        break
                     jpg = svc.rendered_jpeg()
                     if jpg and jpg != last:
                         last = jpg

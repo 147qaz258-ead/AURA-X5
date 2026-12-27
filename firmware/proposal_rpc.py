@@ -16,23 +16,20 @@ PROPOSAL_OPS = ("list", "observe", "edit", "decision", "complete")
 
 
 class ProposalService:
-    def __init__(self, calendar, blocked, *, on_update=None, allow_cloud=None, prefer_local_llm=None):
+    def __init__(self, calendar, blocked, *, on_update=None, analyzer=None):
         self.calendar = calendar
         self.blocked = blocked
         self.on_update = on_update
-        self.allow_cloud = (
-            os.environ.get("AURA_PROPOSAL_ALLOW_CLOUD") == "1"
-            if allow_cloud is None
-            else bool(allow_cloud)
-        )
-        self.prefer_local_llm = (
-            os.environ.get("AURA_PROPOSAL_LOCAL_LLM", "1") != "0"
-            if prefer_local_llm is None
-            else bool(prefer_local_llm)
-        )
+        self.analyzer = analyzer
         self.engine = None
         self.seen = {}
         self.lock = threading.Lock()
+
+    def set_analyzer(self, analyzer) -> None:
+        with self.lock:
+            self.analyzer = analyzer
+            if self.engine is not None:
+                self.engine.analyzer = analyzer
 
     def _ensure_engine_locked(self):
         if self.engine is None:
@@ -40,8 +37,7 @@ class ProposalService:
                 store_path=self.calendar.directory / "proposals.enc",
                 storage_cipher=self.calendar.cipher,
                 on_update=self.on_update,
-                allow_cloud=self.allow_cloud,
-                prefer_local_llm=self.prefer_local_llm,
+                analyzer=self.analyzer,
             )
         return self.engine
 
@@ -52,6 +48,30 @@ class ProposalService:
                 return {"ok": False, "error": "设备已暂停处理提案"}
             engine = self._ensure_engine_locked()
             return engine.decide(decision, proposal_id, approved_by=approved_by)
+
+    def observe_internal(
+        self,
+        *,
+        window_title: str = "",
+        process_name: str = "",
+        text_excerpt: str = "",
+        source: str = "orchestrator_delegate",
+        force: bool = True,
+        preferred_action: str = "",
+    ):
+        """Thread-safe in-process observation entrypoint for on-board orchestrator delegation."""
+        with self.lock:
+            if self.blocked():
+                return {"ok": False, "error": "设备当前处于隐私保护或急停状态，已暂停生成提案"}
+            engine = self._ensure_engine_locked()
+            return engine.observe(
+                window_title=window_title,
+                process_name=process_name,
+                text_excerpt=text_excerpt,
+                source=source,
+                force=force,
+                preferred_action=preferred_action,
+            )
 
     def handle(self, body):
         from cryptography.exceptions import InvalidTag
@@ -92,12 +112,14 @@ class ProposalService:
                     "pending": next((p for p in proposals if p["status"] == "pending_approval"), None),
                     "board_dsh_active": os.access(engine.dsh_bin, os.X_OK) and os.path.isfile(engine.dsh_patch)}
         if op == "observe":
+            sp = args.get("structured_proposal")
             return engine.observe(window_title=args.get("window_title", ""),
                                   process_name=args.get("process_name", ""),
                                   text_excerpt=args.get("text_excerpt", ""),
                                   source=args.get("source", "pc_panel"),
                                   force=args.get("force") is True,
-                                  preferred_action=args.get("preferred_action", ""))
+                                  preferred_action=args.get("preferred_action", ""),
+                                  structured_proposal=sp if isinstance(sp, dict) else None)
         pid = args.get("proposal_id")
         if not isinstance(pid, str) or not pid:
             raise ValueError("missing proposal id")

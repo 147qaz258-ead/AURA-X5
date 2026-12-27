@@ -29,7 +29,7 @@ class ApprovalFlowTest(unittest.TestCase):
         self.assertIsNone(hub._decide_displayed("invalid", new))
         self.assertIsNone(hub._decide_displayed("approve", None))
         self.assertEqual(hub._decide_displayed("approve", new),
-                         {"type": "decision", "decision": "approve", "proposal_id": "b"})
+                         {"type": "decision", "decision": "approve", "proposal_id": "b", "approved_by": "touch_7inch"})
         self.assertIsNone(hub._decide_displayed("approve", new))
         token = self.offer("c")
         self.assertEqual(hub._decide_displayed("reject", token)["decision"], "reject")
@@ -81,7 +81,6 @@ class ApprovalFlowTest(unittest.TestCase):
                 cal,
                 lambda: hub.state_dict["privacy_shield"] or hub.core.kill_latched,
                 on_update=hub._on_paired_proposal_update,
-                allow_cloud=False,
             )
             with patch.object(hub, "ACTIVE_PROPOSALS", svc):
                 engine = svc._ensure_engine_locked()
@@ -90,6 +89,14 @@ class ApprovalFlowTest(unittest.TestCase):
                     text_excerpt="明天下午3点联调",
                     source="pc_panel",
                     force=True,
+                    structured_proposal={
+                        "title": "项目联调",
+                        "summary": "明天下午3点联调",
+                        "action_type": "create_calendar_event",
+                        "action_label": "写入日历",
+                        "action_payload": {"title": "项目联调", "start_at": "2026-12-28T15:00:00+08:00"},
+                        "provider": "central_agent",
+                    },
                 )
                 pid = created["proposal"]["id"]
                 self.assertEqual(hub.state_dict["proposal_id"], pid)
@@ -98,7 +105,7 @@ class ApprovalFlowTest(unittest.TestCase):
                 self.assertTrue(token)
 
                 res = hub._decide_displayed("approve", token)
-                self.assertEqual(res, {"type": "decision", "decision": "approve", "proposal_id": pid})
+                self.assertEqual(res, {"type": "decision", "decision": "approve", "proposal_id": pid, "approved_by": "touch_7inch"})
                 updated = engine.get_proposal(pid)
                 self.assertEqual(updated.status, "approved")
                 self.assertEqual(updated.approved_by, "touch_7inch")

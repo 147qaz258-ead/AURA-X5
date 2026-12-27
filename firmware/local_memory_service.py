@@ -9,7 +9,7 @@ Runs 100% offline on the RDK X5 board (zero cloud dependency, zero PC compute):
        18s ROS2 timeouts.
      - Deterministically extracts exact error codes, times/dates, amounts, IPs/URLs,
        IDs, todos, and category labels with zero hallucination.
-  2. Tier-1 Native Stateless Local Qwen2.5-1.5B (`aura_local_llm` via `libllama.so`):
+  2. Tier-1 Native Stateless Local LLM (`aura_local_llm` via `libllama.so`):
      - Prefix-cached system prompt in KV cache (cuts prefill ~40%).
      - Stateless per-request KV cleanup (zero chat-history contamination).
      - Anti-hallucination date guard + fact-anchored summary assembly.
@@ -44,23 +44,15 @@ import uuid
 
 CST = timezone(timedelta(hours=8))
 
-DEFAULT_MODEL_PATH = "/opt/aura_x5/models/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf"
-DEFAULT_WORKER_BIN = "/opt/aura_x5/bin/aura_local_llm"
-DEFAULT_DB_PATH = "/opt/aura_x5/data/local_memory.db"
+DEFAULT_MODEL_PATH = os.environ.get("AURA_LOCAL_MODEL_PATH", "")
+DEFAULT_WORKER_BIN = os.environ.get("AURA_LOCAL_WORKER_BIN", "/opt/aura_x5/bin/aura_local_llm")
+DEFAULT_DB_PATH = os.environ.get("AURA_LOCAL_MEM_DB", "/opt/aura_x5/data/local_memory.db")
 
 # Ultra-compact system prompt cached once in KV cache (~28 tokens).
 MEMORY_SYSTEM_PROMPT = (
     "直接提炼1句不超过28字的核心中文事实记忆（勿复述窗口名或菜单），保留时间、数字、报错码、金额或待办；"
     "原文没写年份时严禁编造。"
 )
-
-BOILERPLATE_TOKENS = {
-    "收件箱", "已发送", "草稿箱", "重要邮件", "日视图", "周视图", "月视图",
-    "大赛首页", "赛题说明", "作品提交", "评分标准", "文件传输助手", "待办清单",
-    "conversation", "commits", "checks", "files", "settings", "home",
-    "关键节点", "报名开始", "报名截止", "已入选", "结果公布", "对话归档",
-    "抄送我的", "我发起的", "灵感随记", "采购清单", "本周必做",
-}
 
 RE_ERROR_CODE = re.compile(r"\b0x[0-9A-Fa-f]{4,12}\b|\b(?:errno|exit|code|error)\s*[:=]?\s*\d{2,5}\b", re.I)
 RE_AMOUNT = re.compile(r"[¥￥$]\s?\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*元\b")
@@ -89,23 +81,10 @@ def _now_iso() -> str:
     return datetime.now(CST).isoformat(timespec="seconds")
 
 
-def classify_category(title: str, content: str) -> str:
-    blob = f"{title} {content}".lower()
-    if any(k in blob for k in ("0x", "error", "traceback", "exception", "报错", "失败", "drc", "冲突", "占用", "bug", "fix")):
-        return "bugfix"
-    if any(k in blob for k in ("彩排", "会议", "截止", "答辩", "航班", "出发", "复诊", "日程", "提醒", "安排", "15:00", "23:59")):
-        return "schedule"
-    if any(k in blob for k in ("报销", "预算", "总计", "水电费", "转账", "¥", "￥", "bom", "采购")):
-        return "finance"
-    if any(k in blob for k in ("kicad", "pcb", "servo", "sen0202", "bpu", "rdk", "hdmi", "舵机", "打样", "触控屏")):
-        return "hardware"
-    if any(k in blob for k in ("微信", "飞书", "邮件", "回复", "审批", "供应商", "顺丰", "群公告")):
-        return "communication"
-    if any(k in blob for k in ("code", "github", "pr #", "rust", "cargo", "python", "ssh", "systemd", "capture.rs", "sqlcipher")):
-        return "coding"
-    if any(k in blob for k in ("pdf", "论文", "obsidian", "笔记", "教程", "bilibili", "原理", "对比")):
-        return "research"
-    return "general"
+def classify_category(title: str, content: str, explicit_category: str = "") -> str:
+    """Return explicit metadata category without hardcoded keyword classification."""
+    clean = str(explicit_category or "").strip().lower()
+    return clean if clean else "general"
 
 
 def extract_deterministic_facts(title: str, content: str) -> dict[str, Any]:
@@ -159,7 +138,7 @@ def compress_for_local_llm(title: str, content: str, max_chars: int = 180) -> st
         norm = re.sub(r"\s+", "", p).lower()
         if len(norm) <= 1 or norm in seen_norm:
             continue
-        if norm in BOILERPLATE_TOKENS or (len(norm) <= 4 and not re.search(r"\d", norm)):
+        if len(norm) <= 4 and not re.search(r"\d", norm):
             continue
         seen_norm.add(norm)
         deduped.append(p)
@@ -415,17 +394,19 @@ class NativeLlamaWorkerClient:
                 raise
 
     def status(self) -> dict[str, Any]:
-        with self._lock:
-            running = self._proc is not None and self._proc.poll() is None
-            return {
-                "available": self.available(),
-                "running": running,
-                "model": Path(self.model_path).name,
-                "n_ctx": self.n_ctx,
-                "threads": self.threads,
-                "threads_batch": self.threads_batch,
-                "ready_info": self._ready_info,
-            }
+        # Lock-free read so /health never blocks while 1.5B inference holds self._lock
+        proc = self._proc
+        running = proc is not None and proc.poll() is None
+        return {
+            "available": self.available(),
+            "running": running,
+            "busy": self._lock.locked(),
+            "model": Path(self.model_path).name,
+            "n_ctx": self.n_ctx,
+            "threads": self.threads,
+            "threads_batch": self.threads_batch,
+            "ready_info": self._ready_info,
+        }
 
 
 class LocalMemoryStore:
@@ -550,7 +531,7 @@ class LocalMemoryStore:
 
 
 class LocalMemoryEngine:
-    """Coordinates Tier-0 deduplication/pre-compression + Tier-1 Native Qwen2.5-1.5B + SQLite store."""
+    """Coordinates Tier-0 deduplication/pre-compression + Tier-1 Native Local LLM + SQLite store."""
 
     def __init__(
         self,
@@ -600,8 +581,7 @@ class LocalMemoryEngine:
                         dup["latency_ms"] = round((time.perf_counter() - t0) * 1000, 1)
                         return {"ok": True, "deduped": True, "memory": dup}
 
-        # Smart auto routing: use local Qwen2.5-1.5B for high-signal items (todos, errors,
-        # schedules, amounts, or explicit requests) and instant <3ms Tier-0 for low-signal bulk items.
+        # Route high-signal items through local LLM distillation when available.
         high_signal = bool(
             facts.get("has_todo")
             or facts.get("errors")
@@ -681,6 +661,114 @@ class LocalMemoryEngine:
             out["fallback_reason"] = err_note
         return out
 
+    def consolidate(self, limit: int = 12) -> dict[str, Any]:
+        """Memory Agent self-review: review recent fragments and distill a consolidated long-term memory."""
+        t0 = time.perf_counter()
+        recent = self.store.search(limit=max(3, min(30, int(limit))))
+        fragments = [m for m in recent if m.get("source_type") != "memory_consolidation"]
+        if len(fragments) < 2:
+            return {
+                "ok": False,
+                "error": f"当前仅有 {len(fragments)} 条可浓缩记忆（至少需要 2 条）",
+                "reviewed_count": len(fragments),
+            }
+
+        # Deduplicate near-identical summaries before feeding ARM 1.5B so consolidation stays fast (~15-22s)
+        digest_lines: list[str] = []
+        seen_norm: set[str] = set()
+        for m in fragments[:12]:
+            txt = str(m.get("summary") or m.get("anchored_memory") or "").strip()
+            norm = re.sub(r"[\s，。！？,.!?:：;；（）()\-]+", "", txt).lower()[:40]
+            if not norm or norm in seen_norm:
+                continue
+            seen_norm.add(norm)
+            digest_lines.append(f"- {txt[:58]}")
+            if len(digest_lines) >= 6:
+                break
+
+        joined = "\n".join(digest_lines)
+        prompt = f"合并以下 {len(digest_lines)} 条记忆为1~2句长期核心结论与待办：\n{joined}"
+
+        summary = ""
+        engine = "rdk_local_qwen15b_consolidator"
+        if self.worker.available():
+            resp = self.worker.generate(
+                prompt=prompt[:380],
+                system=(
+                    "你是记忆浓缩智能体。将碎片记忆去重合并为1~2句不超过55字的中文长期记忆，"
+                    "保留核心进展、关键时间、报错码与待办，严禁编造。"
+                ),
+                max_tokens=56,
+                temp=0.1,
+            )
+            summary = sanitize_hallucinated_dates(str(resp.get("text") or "").strip().replace("\n", " "), joined)
+        else:
+            # Explicit structured digest when local GGUF worker binary is absent (marked honestly in engine field)
+            engine = "rdk_digest_no_worker"
+            summary = "；".join(
+                (m.get("summary") or m.get("anchored_memory") or "")[:24] for m in fragments[:4]
+            )[:120]
+
+        rec = LocalMemoryRecord(
+            id=f"lmem-cons-{int(time.time())}-{uuid.uuid4().hex[:6]}",
+            source_type="memory_consolidation",
+            title=f"记忆浓缩 ({len(fragments)}条回顾)",
+            summary=summary[:140],
+            anchored_memory=summary[:220],
+            category="project",
+            has_todo=any(bool(m.get("has_todo")) for m in fragments),
+            entities=_unique_preserve([e for m in fragments for e in (m.get("entities") or [])])[:10],
+            compressed_input=joined[:300],
+            raw_excerpt=joined[:360],
+            engine=engine,
+            latency_ms=round((time.perf_counter() - t0) * 1000, 1),
+        )
+        fp = hashlib.sha256(f"cons|{rec.id}|{summary}".encode("utf-8")).hexdigest()[:16]
+        self.store.insert(rec, fp)
+        return {
+            "ok": True,
+            "reviewed_count": len(fragments),
+            "source_ids": [m.get("id") for m in fragments],
+            "memory": rec.to_dict(),
+        }
+
+    def sync_from_pc(self, memories: list[dict[str, Any]]) -> dict[str, Any]:
+        """Idempotently ingest confirmed PC memories into board local_memory.db so voice/board agents share one memory fabric."""
+        added = 0
+        skipped = 0
+        for item in memories[:100]:
+            if not isinstance(item, dict):
+                continue
+            pc_id = str(item.get("id") or "").strip()
+            title = str(item.get("title") or "PC记忆").strip()[:120]
+            content = str(item.get("content") or "").strip()
+            if not content:
+                continue
+            mid = f"pcmem-{pc_id}" if pc_id else f"pcmem-{hashlib.sha256(content.encode('utf-8')).hexdigest()[:12]}"
+            existing = self.store.search(query=title[:32], source_type="pc_memory_sync", limit=20)
+            if any(e.get("id") == mid for e in existing):
+                skipped += 1
+                continue
+            cat = str(item.get("memoryType") or item.get("memory_type") or "general").strip()[:24]
+            rec = LocalMemoryRecord(
+                id=mid,
+                source_type="pc_memory_sync",
+                title=title,
+                summary=content[:140],
+                anchored_memory=content[:220],
+                category=cat,
+                has_todo=cat in ("task", "schedule"),
+                entities=[],
+                compressed_input=content[:180],
+                raw_excerpt=content[:360],
+                engine="pc_sqlcipher_sync",
+                latency_ms=0.0,
+            )
+            fp = hashlib.sha256(f"pc|{mid}|{content[:120]}".encode("utf-8")).hexdigest()[:16]
+            self.store.insert(rec, fp)
+            added += 1
+        return {"ok": True, "added": added, "skipped": skipped, "total_stored": self.store.count()}
+
     def health(self) -> dict[str, Any]:
         runs = max(1, self._stats["llm_runs"])
         return {
@@ -754,6 +842,87 @@ def serve_http(host: str = "127.0.0.1", port: int = 18082) -> None:
                 self._send_json({"ok": False, "error": f"invalid_json: {exc}"}, 400)
                 return
 
+            if parsed.path == "/v1/chat/completions":
+                try:
+                    if not engine.worker.available():
+                        self._send_json({"ok": False, "error": "local_qwen_worker_unavailable"}, 503)
+                        return
+                    messages = body.get("messages") or []
+                    tools = body.get("tools") or []
+                    max_tokens = max(16, min(512, int(body.get("max_tokens") or 220)))
+                    temp = float(body.get("temperature") if body.get("temperature") is not None else 0.2)
+
+                    sys_parts: list[str] = []
+                    conv_parts: list[str] = []
+                    for m in messages:
+                        if not isinstance(m, dict):
+                            continue
+                        role = str(m.get("role") or "user")
+                        content = str(m.get("content") or "").strip()
+                        if role == "system" and content:
+                            sys_parts.append(content)
+                        elif role == "user" and content:
+                            conv_parts.append(f"用户：{content}")
+                        elif role == "assistant":
+                            if content:
+                                conv_parts.append(f"助手：{content}")
+                            for tc in m.get("tool_calls") or []:
+                                fn = tc.get("function") or {}
+                                conv_parts.append(f"助手调用工具：{fn.get('name')}({fn.get('arguments')})")
+                        elif role == "tool" and content:
+                            conv_parts.append(f"工具[{m.get('name', '')}]返回：{content[:360]}")
+
+                    if tools:
+                        short_sigs = []
+                        for t in tools:
+                            fn = (t or {}).get("function") or {}
+                            props = list(((fn.get("parameters") or {}).get("properties") or {}).keys())[:3]
+                            short_sigs.append(f"{fn.get('name')}({','.join(props)})")
+                        # Static system prompt so aura_local_llm's Prefix KV Cache hits 100% across turns!
+                        sys_prompt = (
+                            "你是 AURA。简短中文回复。需要执行动作时只输出:"
+                            '<tool_call>{"name":"工具名","arguments":{...}}</tool_call>\n'
+                            "舵机30-150度,90正中,+左-右。工具:" + " | ".join(short_sigs)
+                        )
+                        live_tail = ""
+                        for sp in sys_parts:
+                            idx = sp.find("[实时环境状态]")
+                            if idx != -1:
+                                live_tail = sp[idx : idx + 140]
+                                break
+                        dyn_prefix = (live_tail + "\n") if live_tail else ""
+                    else:
+                        sys_prompt = "\n".join(sys_parts)[:360]
+                        dyn_prefix = ""
+                    user_prompt = (dyn_prefix + "\n".join(conv_parts[-4:]))[:420]
+                    resp = engine.worker.generate(
+                        prompt=user_prompt or "你好",
+                        system=sys_prompt,
+                        max_tokens=min(max_tokens, 72),
+                        temp=temp,
+                    )
+                    text = str(resp.get("text") or "").strip()
+                    self._send_json({
+                        "id": f"chatcmpl-rdk-{int(time.time() * 1000)}",
+                        "object": "chat.completion",
+                        "created": int(time.time()),
+                        "model": str(body.get("model") or os.environ.get("AURA_LOCAL_LLM_MODEL", "local-model")),
+                        "choices": [{
+                            "index": 0,
+                            "message": {"role": "assistant", "content": text},
+                            "finish_reason": "stop",
+                        }],
+                        "usage": {
+                            "prompt_tokens": int(resp.get("cached_tokens") or 0),
+                            "completion_tokens": len(text),
+                            "prefill_ms": resp.get("prefill_ms", 0),
+                            "gen_ms": resp.get("gen_ms", 0),
+                        },
+                    }, 200)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
+                return
+
             if parsed.path == "/decide":
                 try:
                     prompt = str(body.get("prompt") or "").strip()
@@ -787,6 +956,28 @@ def serve_http(host: str = "127.0.0.1", port: int = 18082) -> None:
                     self._send_json(res, 200)
                 except ValueError as exc:
                     self._send_json({"ok": False, "error": str(exc)}, 400)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
+                return
+
+            if parsed.path == "/consolidate":
+                try:
+                    res = engine.consolidate(limit=int(body.get("limit") or 12))
+                    if not res.get("ok"):
+                        res.setdefault("skipped", True)
+                    self._send_json(res, 200)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
+                return
+
+            if parsed.path == "/sync_from_pc":
+                try:
+                    items = body.get("memories")
+                    if not isinstance(items, list):
+                        self._send_json({"ok": False, "error": "memories must be a list"}, 400)
+                        return
+                    res = engine.sync_from_pc(items)
+                    self._send_json(res, 200)
                 except Exception as exc:
                     self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
                 return
@@ -827,6 +1018,20 @@ def serve_http(host: str = "127.0.0.1", port: int = 18082) -> None:
 
     srv = ThreadingHTTPServer((host, port), Handler)
     print(f"[aura-local-memory] listening on http://{host}:{port} | worker={engine.worker.available()}", flush=True)
+    if engine.worker.available():
+        def _prewarm() -> None:
+            try:
+                t0 = time.perf_counter()
+                with engine.worker._lock:
+                    engine.worker._ensure_started_locked()
+                print(
+                    f"[aura-local-memory] prewarmed local 1.5B in {(time.perf_counter() - t0):.1f}s",
+                    flush=True,
+                )
+            except Exception as exc:
+                print(f"[aura-local-memory] prewarm skipped: {type(exc).__name__}: {exc}", flush=True)
+
+        threading.Thread(target=_prewarm, name="local-llm-prewarm", daemon=True).start()
     try:
         srv.serve_forever()
     finally:

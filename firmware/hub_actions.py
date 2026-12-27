@@ -1,7 +1,10 @@
 """Unified device & voice action routing backed by BoardCapabilityRegistry."""
 from __future__ import annotations
 
+import json
+import os
 from typing import Any, Callable
+import urllib.request
 
 if __package__:
     from .capability_registry import BoardCapabilityRegistry, CapabilityDescriptor
@@ -9,6 +12,8 @@ if __package__:
 else:
     from capability_registry import BoardCapabilityRegistry, CapabilityDescriptor
     from kiosk_state import append_memory
+
+LOCAL_MEMORY_URL = os.environ.get("AURA_LOCAL_MEM_URL", "http://127.0.0.1:18082").rstrip("/")
 
 VOICE_ROUTE_MAP = {
     "say": "/say",
@@ -28,6 +33,7 @@ ACTION_KIND_TO_CAPABILITY = {
     "volume_delta": "cap.board.audio_volume_delta",
     "volume_set": "cap.board.audio_volume_set",
     "servo": "cap.board.servo",
+    "camera": "cap.board.camera",
     "face_follow": "cap.board.face_follow",
     "open_desktop": "cap.board.open_desktop",
     "set_character_state": "cap.board.character_state",
@@ -101,6 +107,7 @@ def create_hub_capability_registry(
     follow_service: Any,
     servo_owner: Any,
     voice_client: Any,
+    camera_owner: Any = None,
     schedule_coro: Callable[[Any], None],
     broadcast_json: Callable[[dict[str, Any]], Any],
     broadcast_state: Callable[[], Any],
@@ -127,14 +134,51 @@ def create_hub_capability_registry(
     def _add_memory(action: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         text = str(action.get("text") or "").strip()
         agent = str(action.get("agent") or "语音记忆")
-        if text:
-            append_memory(state_dict, agent, text, scene="voice")
-            stats = dict(state_dict.get("memory_stats") or {"total": 0, "today": 0, "scenes": {}})
-            stats["total"] = int(stats.get("total", 0)) + 1
-            stats["today"] = int(stats.get("today", 0)) + 1
-            state_dict["memory_stats"] = stats
-            schedule_coro(broadcast_state())
-        return {"ok": True, "text": text}
+        title = str(action.get("title") or agent).strip()[:80]
+        source_type = str(action.get("source_type") or "voice_note").strip()[:32]
+        if not text:
+            return {"ok": False, "error": "empty_memory_text"}
+
+        persisted_id = ""
+        persist_error = ""
+        try:
+            body = json.dumps(
+                {
+                    "title": title,
+                    "content": text,
+                    "source_type": source_type,
+                    "mode": "local_llm",
+                    "force": True,
+                    "persist": True,
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+            req = urllib.request.Request(
+                f"{LOCAL_MEMORY_URL}/distill",
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=8.0) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            if isinstance(data, dict) and data.get("ok"):
+                persisted_id = str((data.get("memory") or {}).get("id") or "")
+        except Exception as exc:
+            persist_error = f"{type(exc).__name__}: {exc}"
+
+        append_memory(state_dict, agent, text, scene="voice")
+        stats = dict(state_dict.get("memory_stats") or {"total": 0, "today": 0, "scenes": {}})
+        stats["total"] = int(stats.get("total", 0)) + 1
+        stats["today"] = int(stats.get("today", 0)) + 1
+        state_dict["memory_stats"] = stats
+        schedule_coro(broadcast_state())
+        return {
+            "ok": bool(persisted_id) or not persist_error,
+            "text": text,
+            "persisted": bool(persisted_id),
+            "memory_id": persisted_id,
+            "persist_error": persist_error,
+        }
 
     def _volume_delta(action: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         res = voice_client.post_sync("/volume", {"delta": int(action.get("delta", 0))})
@@ -148,6 +192,36 @@ def create_hub_capability_registry(
         return {"ok": bool(res), "result": res}
 
     def _servo(action: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        reason = str(action.get("reason") or action.get("action") or "agent_servo_tool")
+        actor = str(action.get("actor") or "orchestrator")
+        force = bool(action.get("force", True))
+        # Direct numeric angle or relative delta (autonomous model decision)
+        if action.get("angle") is not None:
+            if follow_service.mode == "auto":
+                servo_owner.preempt_auto(4.0)
+            res = servo_owner.set_angle(
+                float(action["angle"]),
+                source="agent",
+                force=force,
+                reason=reason,
+                actor=actor,
+            )
+            sync_turntable()
+            schedule_coro(broadcast_state())
+            return res
+        if action.get("delta_deg") is not None:
+            if follow_service.mode == "auto":
+                servo_owner.preempt_auto(4.0)
+            res = servo_owner.move_relative(
+                float(action["delta_deg"]),
+                source="agent",
+                force=force,
+                reason=reason,
+                actor=actor,
+            )
+            sync_turntable()
+            schedule_coro(broadcast_state())
+            return res
         apply_turntable_action(
             str(action.get("action") or "center"),
             director=director,
@@ -156,12 +230,75 @@ def create_hub_capability_registry(
             sync_turntable=sync_turntable,
         )
         schedule_coro(broadcast_state())
-        return {"ok": True, "angle": servo_owner.angle}
+        return {"ok": True, "angle": servo_owner.angle, "reason": reason}
+
+    def _camera(action: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
+        op = str(action.get("op") or action.get("action") or "status").strip().lower()
+        actor = str(action.get("actor") or "orchestrator")
+        reason = str(action.get("reason") or f"camera_{op}")
+        if camera_owner is None:
+            return {"ok": False, "error": "camera_controller_unavailable"}
+
+        if op in ("open", "wake", "start"):
+            res = camera_owner.open(
+                actor=actor,
+                reason=reason,
+                owner=str(action.get("owner") or "agent"),
+                duration_s=action.get("duration_s"),
+                wait_frame_s=float(action.get("wait_frame_s") or 2.5),
+            )
+        elif op in ("close", "sleep", "stop"):
+            res = camera_owner.close(actor=actor, reason=reason)
+        elif op == "start_follow":
+            res = camera_owner.set_follow(True, actor=actor, reason=reason)
+            sync_turntable()
+        elif op == "stop_follow":
+            res = camera_owner.set_follow(
+                False,
+                actor=actor,
+                reason=reason,
+                close_when_idle=bool(action.get("close_when_idle", False)),
+            )
+            sync_turntable()
+        elif op == "policy":
+            res = camera_owner.set_policy(str(action.get("policy") or "agent_only"), actor=actor, reason=reason)
+        elif op == "auto_orient":
+            if not camera_owner.is_streaming():
+                open_res = camera_owner.open(actor=actor, reason=f"自动摆正前唤醒: {reason}", wait_frame_s=3.0)
+                if not open_res.get("ok"):
+                    return open_res
+            res = follow_service.auto_orient(include_tilt=bool(action.get("include_tilt", True)))
+        elif op == "set_orientation":
+            res = follow_service.set_orientation(
+                rotate=action.get("rotate"),
+                tilt_deg=action.get("tilt_deg"),
+                flip_h=action.get("flip_h"),
+                zoom=action.get("zoom"),
+                expand_tilt=action.get("expand_tilt"),
+            )
+        elif op == "status":
+            res = {"ok": True, "status": camera_owner.status(), "camera": follow_service.camera.status()}
+        else:
+            return {"ok": False, "error": f"unsupported_camera_op:{op}"}
+
+        state_dict["face_follow"] = follow_service.status()
+        state_dict["camera_control"] = camera_owner.status()
+        schedule_coro(broadcast_state())
+        return res
 
     def _face_follow(action: dict[str, Any], _ctx: dict[str, Any]) -> dict[str, Any]:
         enabled = bool(action.get("enabled", True))
         clear_voice_temp_follow()
-        reply = follow_service.set_mode("auto" if enabled else "idle")
+        if camera_owner is not None:
+            reply = camera_owner.set_follow(
+                enabled,
+                actor=str(action.get("actor") or "orchestrator"),
+                reason=str(action.get("reason") or ("开启人脸跟随" if enabled else "关闭人脸跟随")),
+                close_when_idle=bool(action.get("close_when_idle", False)),
+            )
+            state_dict["camera_control"] = camera_owner.status()
+        else:
+            reply = follow_service.set_mode("auto" if enabled else "idle")
         sync_turntable()
         state_dict["face_follow"] = follow_service.status()
         schedule_coro(broadcast_state())
@@ -199,6 +336,7 @@ def create_hub_capability_registry(
         CapabilityDescriptor("cap.board.audio_volume_delta", "相对调节音量", "hardware", "hardware_control", "按步长调节板端扬声器音量", _volume_delta, blocked_by_kill=False),
         CapabilityDescriptor("cap.board.audio_volume_set", "设置绝对音量", "hardware", "hardware_control", "设置板端扬声器音量", _volume_set, blocked_by_kill=False),
         CapabilityDescriptor("cap.board.servo", "控制旋转底座", "hardware", "hardware_control", "驱动 MG996R 舵机底座执行安全动作", _servo),
+        CapabilityDescriptor("cap.board.camera", "智能体控制摄像头", "hardware", "hardware_control", "由智能体按需唤醒、关闭、视觉跟随、摆正或管理摄像头策略", _camera, blocked_in_privacy=True),
         CapabilityDescriptor("cap.board.face_follow", "开关人脸跟随", "hardware", "hardware_control", "开启或关闭端侧人脸视觉伺服", _face_follow, blocked_in_privacy=True),
         CapabilityDescriptor("cap.board.open_desktop", "打开记忆视图", "hardware", "read", "唤醒桌宠并跳转到记忆面板", _open_desktop, blocked_by_kill=False),
         CapabilityDescriptor("cap.board.character_state", "设置角色状态", "hardware", "write_local", "切换板端角色状态机情绪与台词", _character_state, blocked_by_kill=False),

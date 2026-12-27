@@ -119,29 +119,32 @@ class AlsaMixer:
 
 VOLUME_MIN = 135   # -28.0 dB (quiet audible floor on LM386)
 VOLUME_MAX = 191   #   0.0 dB (full scale)
-VOLUME_DEFAULT = 186  # -2.5 dB (clear room loudness without clipping)
+VOLUME_DEFAULT = 174  # -8.5 dB (clean headroom into LM386 without buzz/clipping)
 
 
 def set_speaker_volume(mixer: AlsaMixer, value: int) -> Dict[str, object]:
-    """Adjust speaker level on HPL/HPR only while keeping DAC at 0 dB (191) to avoid double attenuation."""
+    """Adjust speaker level on HPL/HPR while keeping DAC aligned cleanly."""
     clamped = max(VOLUME_MIN, min(VOLUME_MAX, int(value)))
-    mixer.set_volume("DAC", VOLUME_MAX)
+    mixer.set_raw_control("DAC Playback Volume", clamped)
     for control in ("HPL", "HPR"):
         mixer.set_volume(control, clamped)
     return {"value": clamped, "snapshot": mixer.snapshot()}
 
 
 def ensure_speaker_route(mixer: AlsaMixer | None = None, volume: int = VOLUME_DEFAULT) -> Dict[str, object]:
-    """Configure ES8326 3.5mm -> LM386 output with proper single-stage gain staging.
+    """Configure ES8326 3.5mm -> LM386 output with low-noise gain staging.
 
-    ES8326 cascades DAC Playback Volume -> HPL/HPR Playback Volume -> HPL/HPR Analog Volume (0..5).
-    Lowering both DAC and HPL to 152 applied -19.5 dB twice (-39 dB total = ~1% amplitude).
-    Keeping DAC at 191 (0 dB) and analog HP stage at 5 lets HPL/HPR control volume cleanly.
+    Mutes unused ES8326 ADC/SPK/crosstalk stages and keeps analog HP stage at 2/5
+    so the external LM386 amplifier does not amplify idle codec hiss or clip into buzz.
     """
     mixer = mixer or AlsaMixer()
     mixer.set_enum("HPVol SPKVol", ROUTE_HPL_HPR)
-    mixer.set_raw_control("HPL Volume", 5)
-    mixer.set_raw_control("HPR Volume", 5)
+    # Mute unused ES8326 capture & speaker paths that leak analog noise
+    for ctl in ("ADC PGA Gain Volume", "CROSSTALK1", "CROSSTALK2", "SPKL Playback Volume", "SPKR Playback Volume"):
+        mixer.set_raw_control(ctl, 0)
+    mixer.set_raw_control("DAC Ramp Rate", 4)
+    mixer.set_raw_control("HPL Volume", 2)
+    mixer.set_raw_control("HPR Volume", 2)
     res = set_speaker_volume(mixer, volume)
     return {"route": "HPL+HPR", "volume": res["value"], "snapshot": res["snapshot"]}
 

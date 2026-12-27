@@ -40,6 +40,7 @@ class PairedBridgeService:
         core: Any,
         follow_service: Any,
         servo_owner: Any,
+        camera_owner: Any = None,
         apply_turntable: Callable[[str], None],
         sync_turntable: Callable[[], None],
         append_history: Callable[[str, str], None],
@@ -51,6 +52,7 @@ class PairedBridgeService:
         self.core = core
         self.follow_service = follow_service
         self.servo_owner = servo_owner
+        self.camera_owner = camera_owner
         self.apply_turntable = apply_turntable
         self.sync_turntable = sync_turntable
         self.append_history = append_history
@@ -106,7 +108,10 @@ class PairedBridgeService:
                 self.state_dict["preview_b64"] = None
                 self.state_dict["status_banner"] = "PRIVACY SHIELD"
                 self.state_dict["pet_mood"] = "privacy"
-                if self.follow_service.mode == "auto":
+                if self.camera_owner is not None:
+                    self.camera_owner.enforce_safety(reason="隐私护盾开启，强制关闭摄像头")
+                    self.state_dict["camera_control"] = self.camera_owner.status()
+                elif self.follow_service.mode == "auto":
                     self.follow_service.set_mode("idle")
                 self.servo_owner.set_angle(145, source="agent", force=True)
             elif self.servo_owner.angle == 145:
@@ -159,6 +164,16 @@ class PairedBridgeService:
             if self.core.kill_latched or self.state_dict.get("privacy_shield"):
                 return {"ok": False, "error": "blocked_by_safety_or_privacy"}
             self.state_dict["connected_pc"] = True
+            sp = data.get("structured_proposal")
+            if not isinstance(sp, dict) and data.get("title"):
+                sp = {
+                    "title": str(data.get("title")),
+                    "summary": str(data.get("summary") or ""),
+                    "action_type": str(data.get("action_type") or "notify_only"),
+                    "action_label": str(data.get("action_label") or "确认执行"),
+                    "action_payload": data.get("action_payload") if isinstance(data.get("action_payload"), dict) else {},
+                    "provider": str(data.get("provider") or "paired_bridge")[:32],
+                }
             with self.proposals.lock:
                 engine = self.proposals._ensure_engine_locked()
                 res = engine.observe(
@@ -168,6 +183,7 @@ class PairedBridgeService:
                     source=str(data.get("provider") or "paired_bridge")[:32],
                     force=True,
                     preferred_action=str(data.get("action_type") or ""),
+                    structured_proposal=sp if isinstance(sp, dict) else None,
                 )
             return res
 

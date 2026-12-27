@@ -8,6 +8,7 @@ from .types import Face
 from .target_tracker import TargetTracker
 from .follow_controller import FollowController, FollowConfig
 from .servo_controller import ServoController
+from .camera_controller import CameraController, POLICY_AGENT_ONLY, POLICY_ALWAYS_ON
 
 _LAZY = {
     "CameraManager": ".camera_manager",
@@ -22,6 +23,9 @@ __all__ = [
     "FollowController",
     "FollowConfig",
     "ServoController",
+    "CameraController",
+    "POLICY_AGENT_ONLY",
+    "POLICY_ALWAYS_ON",
     "CameraManager",
     "FaceDetector",
     "FaceFollowService",

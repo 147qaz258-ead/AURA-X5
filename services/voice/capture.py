@@ -74,10 +74,10 @@ def decode_left_channel_16k(
             if usable == 0:
                 return []
             arr = np.frombuffer(chunk[:usable], dtype="<i4").reshape(-1, channels)
-            # INMP441 24bit data is left-aligned in the 32bit I2S frame: shift down
-            # 8 bits before the float conversion, otherwise levels read 256x too high
-            # and glitch spikes drown the VAD floor (diagnosed 2026-12-19).
-            mono = (arr[:, active_channel] >> 8).astype(np.float32) * (1.0 / 2147483648.0)
+            # INMP441 24-bit PCM is left-aligned in the 32-bit I2S frame (bits 31..8).
+            # Shift right by 8 bits to strip low-byte padding/noise, then divide by 2^23 (8388608.0)
+            # to normalize signed 24-bit samples to [-1.0, 1.0).
+            mono = (arr[:, active_channel] >> 8).astype(np.float32) * (1.0 / 8388608.0)
         else:
             usable = (len(chunk) // (2 * channels)) * (2 * channels)
             if usable == 0:
@@ -95,8 +95,8 @@ def decode_left_channel_16k(
     if fmt == "S32_LE":
         cnt = len(chunk) // 4
         vals = struct.unpack(f"<{cnt}i", chunk[: cnt * 4])
-        inv = 1.0 / 2147483648.0
-        # Same 24bit-in-32bit-frame realignment as the numpy branch (see above).
+        inv = 1.0 / 8388608.0
+        # Same signed 24-bit normalization (>> 8 / 2^23) as the numpy branch.
         mono_list = [(vals[i] >> 8) * inv for i in range(active_channel, cnt, channels)]
     else:
         cnt = len(chunk) // 2

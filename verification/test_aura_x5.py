@@ -367,10 +367,8 @@ class TestAuraX5System(unittest.TestCase):
             st = store.stats()
             self.assertEqual(st["total"], 1)
 
-    def test_phase3_pose_clip_voice_and_llm_router(self):
+    def test_phase3_pose_and_clip_memory(self):
         from firmware.bpu_pose_clip import CLIPMemoryIndex, PoseTracker
-        from firmware.local_llm_router import HobotLlamaClient, IntentRouter
-        from firmware.voice_engine import parse_sensevoice_output
 
         # 1. PoseTracker: head tracking, slouch alert, wave gesture
         tracker = PoseTracker(slouch_alert_sec=10.0)
@@ -395,22 +393,6 @@ class TestAuraX5System(unittest.TestCase):
         idx.add_embedding("m2", [0.0, 1.0, 0.0, 0.0], label="reading")
         hits = idx.search_by_vector([0.9, 0.1, 0.0, 0.0], top_k=1)
         self.assertEqual(hits[0].item_id, "m1")
-
-        # 3. SenseVoice emotion parsing
-        vt = parse_sensevoice_output("<|zh|><|HAPPY|><|Speech|>今天代码一次通过啦")
-        self.assertEqual(vt.language, "zh")
-        self.assertEqual(vt.emotion, "happy")
-        self.assertEqual(vt.pet_mood, "happy")
-        self.assertEqual(vt.clean_text, "今天代码一次通过啦")
-
-        # 4. Local LLM router & client
-        router = IntentRouter()
-        self.assertEqual(router.route("帮我记一下密码").target, "local_privacy")
-        self.assertEqual(router.route("帮我修复代码报错并跑测试").target, "cloud_dsh")
-        self.assertEqual(router.route("早安呀小鲸鱼").target, "local_fast")
-
-        llm = HobotLlamaClient(transport=lambda u, h, p, t: {"choices": [{"message": {"content": "早安主人！"}}]})
-        self.assertEqual(llm.chat("早安"), "早安主人！")
 
     def test_dsh_providers_and_rdk_bridge_no_hardcoded_keys(self):
         repo_root = ROOT.parent

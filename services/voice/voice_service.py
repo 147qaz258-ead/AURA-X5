@@ -41,15 +41,7 @@ from capture import EchoAwareBargeIn, StreamingVAD, VadConfig, calibrate_gain
 from event_bus import BUS
 from sound_fx import SoundFX
 
-DEFAULT_SYSTEM_PROMPT = (
-    "你是住在用户桌上的具身桌面智能体小星，拥有7寸触屏、可转动云台和前置摄像头。"
-    "请用自然温暖的口语中文回答，1到2句话，不超过50字，不要用括号、星号或Markdown。"
-    "你可以陪聊、查日程、记备忘、看桌面、转头互动。"
-    "当用户表达明确物理互动或切屏意图时，可在回复末尾附1个标签（不占字数，系统会自动执行）："
-    "[ACT:servo=dance]跳舞/摇摆，[ACT:servo=nod]点头确认，[ACT:servo=curious]歪头思考，"
-    "[ACT:servo=scan]巡视四周，[ACT:servo=shy]害羞转身，[ACT:follow=on]开启跟随，"
-    "[ACT:follow=off]关闭跟随，[ACT:desktop]打开桌面画面，[ACT:room=calendar]打开日历。"
-)
+DEFAULT_SYSTEM_PROMPT = ""  # Managed centrally by firmware/autonomous_orchestrator.py
 
 NOISE_ONLY_RE = re.compile(r"^[\s，。！？,.!?;；：:、~～\-—·…\"'“”‘’嗯啊哦呃唔唉哈呀呢吧嘛]+$")
 WAKE_KEYWORDS = (
@@ -100,8 +92,8 @@ class VoiceConfig:
     voice_profile: str = "deepseek_chan"
     volume: int = VOLUME_DEFAULT
     idle_timeout_s: float = 12.0
-    max_record_s: float = 12.0
-    silence_stop_s: float = 0.75
+    max_record_s: float = 22.0
+    silence_stop_s: float = 1.15
     gain: float | None = None  # None -> auto-calibrate from measured room noise floor
     barge_in: bool = True
     sfx: bool = True
@@ -438,6 +430,22 @@ class VoiceService:
         self.bus.publish("voice.utterance", diag)
         return wav
 
+    def _report_whitebox(self, kind: str, summary: str, *, status: str = "ok", detail: Optional[Dict[str, Any]] = None) -> None:
+        try:
+            self._agent.hub._post_json(
+                "/api/agent/event",
+                {
+                    "agent": "voice_pipeline",
+                    "kind": kind,
+                    "summary": summary,
+                    "status": status,
+                    "detail": detail or {},
+                },
+                timeout=1.0,
+            )
+        except Exception:
+            pass
+
     def _understand(self, wav: Path) -> Optional[str]:
         self._set_state("THINKING", stage="asr")
         t0 = time.monotonic()
@@ -449,14 +457,32 @@ class VoiceService:
             pass
         if not is_meaningful_speech(text):
             self.bus.publish("voice.transcript", {"text": text, "asr_s": asr_s, "rejected": "noise_or_short"})
+            self._report_whitebox(
+                "voice_gate",
+                f"语音被过滤 (noise_or_short, ASR={asr_s}s): '{text}'",
+                status="skipped",
+                detail={"transcript": text, "asr_s": asr_s, "reason": "noise_or_short"},
+            )
             self._set_state("IDLE", reason="noise_rejected")
             return None
         if not self._passes_attention_gate(text):
             self.bus.publish("voice.transcript", {"text": text, "asr_s": asr_s, "rejected": "unaddressed_ambient"})
+            self._report_whitebox(
+                "voice_gate",
+                f"语音被唤醒/凝视门控拦截 (ASR={asr_s}s): '{text}'",
+                status="blocked",
+                detail={"transcript": text, "asr_s": asr_s, "reason": "unaddressed_ambient", "wake_mode": self.cfg.wake_mode},
+            )
             self._set_state("IDLE", reason="ambient_ignored")
             return None
         self._last_transcript = text
         self.bus.publish("voice.transcript", {"text": text, "asr_s": asr_s})
+        self._report_whitebox(
+            "voice_transcript",
+            f"ASR 识别通过 ({asr_s}s): {text}",
+            status="ok",
+            detail={"transcript": text, "asr_s": asr_s, "wake_mode": self.cfg.wake_mode},
+        )
         return text
 
     def _passes_attention_gate(self, text: str) -> bool:
@@ -658,25 +684,8 @@ class VoiceService:
         self._running = True
         self._stopping = False
         self._start_control_http()
-        # Pre-warm the resident Qwen ROS2 bridge in background so the first turn has no cold start.
-        qwen = self._agent.backends.get("local_qwen")
-        if qwen is not None and hasattr(qwen, "_ensure_daemon") and qwen.available():
-            threading.Thread(
-                target=lambda: self._warm_qwen(qwen),
-                name="qwen-warmup",
-                daemon=True,
-            ).start()
         self._thread = threading.Thread(target=self._run, name="voice-loop", daemon=True)
         self._thread.start()
-
-    @staticmethod
-    def _warm_qwen(qwen: Any) -> None:
-        try:
-            with qwen._lock:
-                qwen._ensure_daemon()
-            print("[voice] resident Qwen daemon warmed up", flush=True)
-        except Exception as exc:
-            print(f"[voice] Qwen warmup skipped: {exc}", flush=True)
 
     def stop(self) -> None:
         self._running = False

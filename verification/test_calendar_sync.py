@@ -117,8 +117,22 @@ class CalendarSyncTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         url = f"http://127.0.0.1:{port}/api/proactive"
         def send(nonce, challenge, op="observe"):
-            body = json.dumps({"challenge": challenge, "op": op, "sent_at": self.sent_at,
-                               "args": {"window_title": "内部评审", "text_excerpt": "今天 15:30 评审"}}).encode()
+            body = json.dumps({
+                "challenge": challenge,
+                "op": op,
+                "sent_at": self.sent_at,
+                "args": {
+                    "window_title": "内部评审",
+                    "text_excerpt": "今天 15:30 评审",
+                    "structured_proposal": {
+                        "title": "内部评审",
+                        "summary": "今天 15:30 评审",
+                        "action_type": "create_calendar_event",
+                        "action_label": "写入日历",
+                        "action_payload": {"title": "内部评审", "start_at": "2026-12-27T15:30:00+08:00"},
+                    },
+                },
+            }).encode()
             envelope = nonce + self.cipher.encrypt(nonce, body, REQUEST)
             with urlopen(Request(url, data=envelope, headers={"Content-Type": "application/octet-stream"})) as res:
                 reply = res.read()
@@ -148,8 +162,10 @@ class CalendarSyncTest(unittest.TestCase):
         director.voice_info["online"] = True
         with patch("firmware.character_director.datetime.datetime", wraps=dt.datetime) as clock:
             clock.now.return_value = now
-            msg = director.tick(calendar_events=events)
-            self.assertIn("5分钟", msg["summary"])
+            sig = director.tick(calendar_events=events)
+            self.assertEqual(sig["type"], "sensor_signal")
+            self.assertEqual(sig["signal"], "upcoming_calendar_event")
+            self.assertEqual(sig["facts"]["minutes_until"], 5.0)
             self.assertNotIn(event["title"], str(director.snapshot()))
             self.assertIsNone(director.tick(calendar_events=[{**event, "title": "改名"}]))
             self.assertIsNotNone(director.tick(calendar_events=[{**event, "id": "second"}]))

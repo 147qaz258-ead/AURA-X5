@@ -315,6 +315,11 @@ class CameraManager:
         if self._thread is not None:
             self._thread.join(timeout=2.0)
             self._thread = None
+        with self._lock:
+            self._connected = False
+            self._frame = None
+            self._fps = 0.0
+            self._fps_window.clear()
 
     # ---- data access ----------------------------------------------
     def get_frame(self) -> Optional[Frame]:

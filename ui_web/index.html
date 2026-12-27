@@ -6,18 +6,42 @@
   <meta name="theme-color" content="#0d1735">
   <link rel="icon" href="data:,">
   <title>AURA X5 · 桌面搭档</title>
-  <link rel="stylesheet" href="scenes.css?v=6">
-  <link rel="stylesheet" href="orbit.css?v=5">
-  <script type="module" src="scenes.js?v=11"></script>
+  <link rel="stylesheet" href="scenes.css?v=11">
+  <link rel="stylesheet" href="orbit.css?v=6">
+  <script type="module" src="scenes.js?v=16"></script>
 </head>
 <body>
   <main id="stage" aria-label="AURA X5 桌面搭档"></main>
-  <div id="announcement" class="visually-hidden" role="status"></div>
-  <div id="gesture-hud" class="floating-hud" hidden aria-live="polite"></div>
-  <div id="volume-hud" class="floating-hud volume-hud" hidden aria-live="polite">
+  <div id="announcement" class="visually-hidden" role="status" aria-live="polite"></div>
+  <div id="gesture-hud" class="floating-hud" hidden role="status" aria-live="polite"></div>
+  <div id="volume-hud" class="floating-hud volume-hud" hidden role="status" aria-live="polite">
     <span class="hud-title">音量</span>
     <div class="hud-bar"><i id="volume-hud-fill"></i></div>
     <strong id="volume-hud-val">80%</strong>
+  </div>
+
+  <div id="pairing-modal" class="pairing-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pairing-modal-title">
+    <div class="pairing-modal-card" data-no-swipe>
+      <header class="pairing-modal-head">
+        <h2 id="pairing-modal-title">连接与配对指引</h2>
+        <button type="button" class="button compact" data-action="close-pairing-help">关闭</button>
+      </header>
+      <div id="pairing-code-box" class="pairing-code-box" hidden>
+        <span class="label">6 位安全配对码</span>
+        <strong id="pairing-code-digits">--- ---</strong>
+        <small id="pairing-code-hint">请在电脑端「配对向导」中输入这 6 位数字</small>
+      </div>
+      <div id="pairing-status-summary" class="pairing-status-summary"></div>
+      <ol class="pairing-steps">
+        <li>确认 AURA-X5 主控服务已启动，且与电脑处于同一 Wi-Fi 或 USB 直连网络。</li>
+        <li>在电脑端打开 AURA 桌面应用，点击左下角「连接 AURA-X5」打开配对向导。</li>
+        <li>扫描发现本机后，点击「在设备屏幕显示配对码」，输入本屏显示的 6 位数字即可同步日历、投屏与主动提醒。</li>
+      </ol>
+      <div class="pairing-modal-actions">
+        <button type="button" class="button primary" data-action="retry-connect">立即重连服务</button>
+        <button type="button" class="button" data-action="close-pairing-help">知道了</button>
+      </div>
+    </div>
   </div>
 
   <template id="room-now">
@@ -29,7 +53,14 @@
       <div class="focus-card">
         <div class="focus-copy scroll-area" data-scroll tabindex="0">
           <h2 id="proposal-title">今天也一起加油。</h2>
-          <p id="proposal-summary">轻触星航员打个招呼，或挥手切换页面。</p>
+          <p id="proposal-summary">轻触星航员打个招呼，或点下方切换页面。</p>
+          <div class="proactive-card" id="proactive-card" hidden>
+            <div class="proactive-card-head">
+              <strong id="proactive-card-title">主动提醒</strong>
+              <button type="button" class="button compact" data-action="dismiss-proactive">知道了</button>
+            </div>
+            <p id="proactive-card-body"></p>
+          </div>
           <div class="voice-dialog" id="voice-dialog" hidden>
             <p class="dialog-user" id="dialog-user" hidden></p>
             <p class="dialog-reply" id="dialog-reply" hidden></p>
@@ -38,18 +69,18 @@
         </div>
       </div>
       <div class="button-row">
-        <button class="button primary" data-action="voice-talk" id="btn-voice-talk" data-icon="mic">开口说话</button>
-        <button class="button" data-action="open-calendar" data-icon="calendar">日历</button>
-        <button class="button primary" data-decision="approve" data-icon="check" hidden>批准</button>
-        <button class="button" data-decision="reject" hidden>拒绝</button>
-        <button class="button" data-action="privacy" data-icon="eye"><span id="privacy-label">休眠</span></button>
+        <button type="button" class="button primary" data-action="voice-talk" id="btn-voice-talk" data-icon="mic"><span class="btn-text">开口说话</span><span class="voice-wave" aria-hidden="true"><i></i><i></i><i></i></span></button>
+        <button type="button" class="button" data-action="open-pairing-help" id="btn-connect-guide" data-icon="link">连接指引</button>
+        <button type="button" class="button primary" data-decision="approve" data-icon="check" hidden>批准</button>
+        <button type="button" class="button" data-decision="reject" hidden>拒绝</button>
+        <button type="button" class="button" data-action="privacy" data-icon="eye"><span id="privacy-label">休眠</span></button>
       </div>
       <div class="cast" id="paint-box" aria-label="星航员涂装" hidden>
         <span class="label">涂装</span>
-        <button class="persona" style="--persona-color:#bbb5ff" data-paint="0">星云</button>
-        <button class="persona" style="--persona-color:#83ffe0" data-paint="1">极光</button>
-        <button class="persona" style="--persona-color:#ffb485" data-paint="2">日珥</button>
-        <button class="persona" data-action="replay" aria-label="重播入场动画">重播入场</button>
+        <button type="button" class="persona" style="--persona-color:#bbb5ff" data-paint="0">星云</button>
+        <button type="button" class="persona" style="--persona-color:#83ffe0" data-paint="1">极光</button>
+        <button type="button" class="persona" style="--persona-color:#ffb485" data-paint="2">日珥</button>
+        <button type="button" class="persona" data-action="replay" aria-label="重播入场动画">重播入场</button>
       </div>
     </div>
   </template>
@@ -59,18 +90,21 @@
       <div class="calendar-layout">
         <div class="month" data-month-gesture aria-label="月历，可以左右滑动翻月">
           <div class="month-header">
-            <button class="button icon-button" data-action="prev-month" data-icon="left" aria-label="上个月"></button>
+            <button type="button" class="button icon-button" data-action="prev-month" data-icon="left" aria-label="上个月"></button>
             <h2 id="month-title"></h2>
-            <button class="button icon-button" data-action="next-month" data-icon="right" aria-label="下个月"></button>
+            <button type="button" class="button icon-button" data-action="next-month" data-icon="right" aria-label="下个月"></button>
           </div>
           <div class="weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
           <div class="month-days" id="month-days" aria-labelledby="month-title"></div>
         </div>
         <section class="day-agenda" aria-labelledby="agenda-date">
-          <header class="agenda-heading"><h2 id="agenda-date"></h2><button class="button" data-action="today">今天</button></header>
+          <header class="agenda-heading"><h2 id="agenda-date"></h2><button type="button" class="button" data-action="today">今天</button></header>
           <div class="day-caption"><span id="lunar-date"></span><span id="agenda-count"></span></div>
           <div class="agenda-list scroll-area" data-scroll id="calendar-list" tabindex="0"></div>
-          <div class="agenda-foot"><span class="label" id="calendar-sync" role="status"></span></div>
+          <div class="agenda-foot">
+            <span class="label" id="calendar-sync" role="status"></span>
+            <button type="button" class="button compact" data-action="sync-calendar" id="btn-calendar-sync">刷新同步</button>
+          </div>
         </section>
       </div>
     </div>
@@ -83,80 +117,111 @@
         <span class="label accent" id="task-count"></span>
       </header>
       <div class="tabs" aria-label="任务状态">
-        <button data-filter="all" aria-pressed="true">全部</button>
-        <button data-filter="active" aria-pressed="false">待处理</button>
-        <button data-filter="done" aria-pressed="false">已完成</button>
-        <button data-filter="failed" aria-pressed="false">异常</button>
+        <button type="button" data-filter="all" aria-pressed="true">全部</button>
+        <button type="button" data-filter="active" aria-pressed="false">待处理</button>
+        <button type="button" data-filter="done" aria-pressed="false">已完成</button>
+        <button type="button" data-filter="failed" aria-pressed="false">异常</button>
       </div>
       <div class="data-list scroll-area" data-scroll id="task-list" tabindex="0"></div>
     </div>
   </template>
 
   <template id="room-memory">
-    <button class="projection" data-action="controls" aria-label="显示或隐藏投屏控制栏">
+    <button type="button" class="projection" data-action="controls" aria-label="显示或隐藏投屏控制栏">
       <img id="pc-preview" alt="电脑桌面投屏" decoding="async" hidden>
     </button>
     <div id="preview-hint" class="empty"></div>
     <div class="projection-tools">
-      <button class="button" data-icon="scan" data-action="fit" hidden>完整画面</button>
-      <button class="button" data-icon="book" data-action="journal" aria-expanded="false">最近记忆</button>
+      <button type="button" class="button" data-icon="scan" data-action="fit" hidden>完整画面</button>
+      <button type="button" class="button" data-icon="link" data-action="open-pairing-help">连接指引</button>
+      <button type="button" class="button" data-icon="book" data-action="journal" aria-expanded="false">最近记忆</button>
     </div>
     <section id="journal" class="panel" hidden>
       <header class="panel-heading">
         <div class="panel-title" data-heading="book"><h1>最近记忆</h1></div>
         <span class="label accent" id="memory-count"></span>
-        <button class="button" data-action="journal">返回投屏</button>
+        <button type="button" class="button" data-action="journal">返回投屏</button>
       </header>
       <div class="data-list scroll-area" data-scroll id="memory-list" tabindex="0"></div>
     </section>
   </template>
 
   <template id="room-hw">
-    <div class="panel">
+    <div class="panel hw-panel">
       <header class="panel-heading">
-        <div class="panel-title" data-heading="chip"><h1>设置与具身</h1></div>
-        <span class="label accent" id="hw-state-badge">RDK X5</span>
+        <div class="panel-title" data-heading="chip"><h1>设置与设备</h1></div>
+        <span class="label accent" id="hw-state-badge">未连接</span>
       </header>
       <div class="hardware-content scroll-area" data-scroll tabindex="0">
         <div class="metrics">
-          <div class="metric"><span class="label">语音与手势</span><strong id="metric-bpu">初始化中</strong></div>
-          <div class="metric"><span class="label">端侧智能体</span><strong id="metric-llm">等待数据</strong></div>
-          <div class="metric"><span class="label">角色状态</span><strong id="metric-pose">待机陪伴</strong></div>
-          <div class="metric"><span class="label">温度 · 舵机</span><strong id="metric-temp">等待数据</strong></div>
+          <div class="metric"><span class="label">语音与手势</span><strong id="metric-bpu">等待设备连接</strong></div>
+          <div class="metric"><span class="label">智能体服务</span><strong id="metric-llm">离线</strong></div>
+          <div class="metric"><span class="label">当前状态</span><strong id="metric-pose">待机陪伴</strong></div>
+          <div class="metric"><span class="label">温度与朝向</span><strong id="metric-temp">--</strong></div>
         </div>
         <div class="settings-card">
           <div class="setting-row">
             <span class="label">扬声器音量</span>
-            <input id="volume-slider" type="range" min="135" max="191" value="186" aria-label="扬声器音量">
+            <input id="volume-slider" type="range" min="135" max="191" value="186" aria-label="扬声器音量" data-no-swipe>
             <strong id="volume-value">91%</strong>
-            <button class="button compact" data-action="voice-mute" id="btn-voice-mute">静音</button>
+            <button type="button" class="button compact" data-action="voice-mute" id="btn-voice-mute">静音</button>
           </div>
           <div class="setting-row">
-            <span class="label">声线</span>
-            <button class="button compact" data-profile="deepseek_chan">鲸鱼娘</button>
-            <button class="button compact" data-profile="xiaoyi">晓伊</button>
-            <button class="button compact" data-profile="yunxi">云希</button>
-            <button class="button compact primary" data-action="voice-test">语音试音</button>
+            <span class="label">伙伴声线</span>
+            <button type="button" class="button compact" data-profile="deepseek_chan">鲸鱼娘</button>
+            <button type="button" class="button compact" data-profile="xiaoyi">晓伊</button>
+            <button type="button" class="button compact" data-profile="yunxi">云希</button>
+            <button type="button" class="button compact primary" data-action="voice-test">语音试音</button>
           </div>
         </div>
-        <div class="hardware-controls" aria-label="角色状态演出">
-          <button class="button compact" data-char-demo="LISTENING">倾听</button>
-          <button class="button compact" data-char-demo="THINKING">思考</button>
-          <button class="button compact" data-char-demo="HAPPY">开心</button>
-          <button class="button compact" data-char-demo="SURPRISED">惊讶</button>
-          <button class="button compact" data-char-demo="SLEEPING">休眠</button>
-          <button class="button compact" data-char-demo="IDLE">待机</button>
+        <div class="hw-control-group">
+          <span class="label hw-group-label">互动表情</span>
+          <div class="hardware-controls" aria-label="互动表情切换">
+            <button type="button" class="button compact" data-char-demo="LISTENING">倾听</button>
+            <button type="button" class="button compact" data-char-demo="THINKING">思考</button>
+            <button type="button" class="button compact" data-char-demo="HAPPY">开心</button>
+            <button type="button" class="button compact" data-char-demo="SURPRISED">惊讶</button>
+            <button type="button" class="button compact" data-char-demo="SLEEPING">休眠</button>
+            <button type="button" class="button compact" data-char-demo="IDLE">待机</button>
+          </div>
         </div>
-        <div class="hardware-controls" aria-label="云台控制">
-          <button class="button compact" data-command="turntable_left" data-icon="left">左转</button>
-          <button class="button compact" data-command="turntable_center">回正</button>
-          <button class="button compact" data-command="turntable_right" data-icon="right">右转</button>
-          <button class="button compact" data-command="turntable_nod">欢呼</button>
-          <button class="button compact" data-command="turntable_privacy">侧身</button>
+        <div class="hw-control-group">
+          <span class="label hw-group-label">云台朝向</span>
+          <div class="hardware-controls" aria-label="云台朝向控制">
+            <button type="button" class="button compact" data-command="turntable_left" data-icon="left">左转</button>
+            <button type="button" class="button compact" data-command="turntable_center">回正</button>
+            <button type="button" class="button compact" data-command="turntable_right" data-icon="right">右转</button>
+            <button type="button" class="button compact" data-command="turntable_nod">欢呼</button>
+            <button type="button" class="button compact" data-command="turntable_privacy">侧身</button>
+          </div>
         </div>
         <div class="hardware-controls" aria-label="视觉跟随" hidden>
-          <a class="button" id="face-follow-entry" href="/face_follow.html">人脸跟随控制台</a>
+          <a class="button" id="face-follow-entry" href="/face_follow.html">人脸跟随控制</a>
         </div>
+      </div>
+    </div>
+  </template>
+
+  <template id="room-playground">
+    <div class="panel pg-panel">
+      <header class="panel-heading">
+        <div class="panel-title" data-heading="spark"><h1>伙伴工坊</h1><span id="pg-board-ip" class="pg-ip-pill"></span></div>
+        <div class="pg-head-actions">
+          <button type="button" class="button compact" id="pg-pulse-btn">主动汇报</button>
+          <button type="button" class="button compact" id="pg-model-btn">模式: 云端模型</button>
+          <button type="button" class="button compact primary" id="pg-flip-btn">查看运行详情</button>
+        </div>
+      </header>
+      <div id="pg-offline-banner" class="pg-offline-banner" hidden>
+        <span>当前未连接到设备主控服务，实时任务派发与硬件控制暂不可用。</span>
+        <button type="button" class="button compact" id="pg-retry-btn">重试连接</button>
+      </div>
+      <div id="pg-front" class="pg-front scroll-area" data-scroll tabindex="0">
+        <div id="pg-grid" class="pg-grid"></div>
+      </div>
+      <div id="pg-back" class="pg-back" hidden>
+        <div id="pg-tabs" class="pg-tabs" data-no-swipe></div>
+        <div id="pg-back-body" class="pg-back-body scroll-area" data-scroll tabindex="0"></div>
       </div>
     </div>
   </template>

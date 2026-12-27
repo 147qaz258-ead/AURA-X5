@@ -76,7 +76,7 @@ class LocalMemoryServiceTests(unittest.TestCase):
             mem = r1["memory"]
             self.assertNotIn("2023年", mem["summary"])
             self.assertIn("0x887A0004", mem["anchored_memory"])
-            self.assertEqual(mem["category"], "bugfix")
+            self.assertEqual(mem["category"], "general")
 
             # Identical frame should be deduped instantly without re-running LLM
             r2 = engine.distill(

@@ -148,6 +148,8 @@ class CharacterDirector:
         self.revert_at: Optional[float] = None
         self.last_interaction_ts: float = time.monotonic()
         self.sleep_timeout_s: float = 900.0  # 15 min idle -> gentle sleep
+        # Default False so hardcoded state transitions do not fight autonomous agent servo tool calls.
+        self.auto_servo_choreography: bool = False
 
         self.voice_info: Dict[str, Any] = {
             "online": False,
@@ -188,6 +190,10 @@ class CharacterDirector:
         self._vision_too_close_since: Optional[float] = None
         self._last_greet_ts: float = 0.0
         self._last_eyecare_ts: float = 0.0
+        # BPU pose posture state (slouch alert with 15-min dedup, wave detection)
+        self._last_posture_ts: float = 0.0
+        self._posture_hold_since: Optional[float] = None
+        self._last_wave_emote_ts: float = 0.0
 
     def _play_gesture_sfx(self, name: str, cooldown_s: float = 2.0) -> None:
         now = time.monotonic()
@@ -222,7 +228,7 @@ class CharacterDirector:
                 self.last_interaction_ts = now
             self.revert_at = (now + hold_s) if (hold_s and norm not in ("IDLE", "SLEEPING")) else None
 
-        if choreograph and changed:
+        if choreograph and changed and self.auto_servo_choreography:
             self._choreograph_servo(norm)
 
         if line and self.on_ui_effect:
@@ -254,17 +260,26 @@ class CharacterDirector:
             self.recent_events = self.recent_events[:20]
 
     # ------------------------------------------------------------------ servo choreography
-    def _servo_move(self, angle: float, *, force: bool = False) -> None:
+    def _servo_move(self, angle: float, *, force: bool = False, reason: str = "director_choreo") -> None:
         if self.servo is None or not getattr(self.servo, "available", False):
             return
         try:
             clamped = round(max(35.0, min(145.0, float(angle))), 2)
-            self.servo.set_angle(clamped, source="agent", force=force)
+            try:
+                self.servo.set_angle(clamped, source="agent", force=force, reason=reason, actor="character_director")
+            except TypeError:
+                self.servo.set_angle(clamped, source="agent", force=force)
             self._last_servo_ts = time.monotonic()
         except Exception:
             pass
 
-    def _run_servo_sequence(self, steps: List[tuple[float, float]], *, force: bool = False) -> None:
+    def _run_servo_sequence(
+        self,
+        steps: List[tuple[float, float]],
+        *,
+        force: bool = False,
+        reason: str = "director_choreo",
+    ) -> None:
         if self.servo is None or not getattr(self.servo, "available", False):
             return
         now = time.monotonic()
@@ -289,7 +304,7 @@ class CharacterDirector:
                 with self._lock:
                     if my_seq != self._servo_anim_seq:
                         return
-                self._servo_move(angle, force=force)
+                self._servo_move(angle, force=force, reason=reason)
                 if delay > 0:
                     time.sleep(delay)
 
@@ -485,34 +500,26 @@ class CharacterDirector:
             prev_present = self._vision_user_present
             self._vision_user_present = True
 
-            # 1) Proactive arrival greeting & automatic desktop screen activation
+            # 1) Objective presence transition signal (no hardcoded greeting/room switch — central agent decides)
             waking_from_sleep = self.state == "SLEEPING"
             returning_after_break = (prev_present is False and was_absent_s >= 20.0)
             if hits >= 4 and (waking_from_sleep or returning_after_break) and (now - self._last_greet_ts) >= 180.0:
                 self._last_greet_ts = now
                 upcoming = upcoming_events(calendar_events, datetime.datetime.now(), 180)
-                if upcoming:
-                    room = "calendar"
-                    # This line is also sent to the shared WebSocket and memory log.
-                    msg = "欢迎回来！接下来有安排，我先帮你把日历打开了。"
-                elif pc_connected or has_desktop_preview:
-                    room = "memory"
-                    msg = "欢迎回来，我已经帮你主动切出桌面画面了，随时可以继续刚才的工作。"
-                else:
-                    room = "now"
-                    msg = "欢迎回到桌前，今天也一起加油吧！"
-                self._record_event("proactive", msg)
-                self.perform_servo_emote("greet", force=True)
-                self.set_state("HAPPY", reason="vision_arrival", hold_s=4.5, choreograph=False, line=msg)
-                self.voice.post_async("/say", {"text": msg, "emotion": "HAPPY", "source": "proactive_arrival"})
+                if waking_from_sleep:
+                    self.set_state("IDLE", reason="vision_presence_wake", choreograph=False)
                 return {
-                    "type": "proactive_arrival",
-                    "room": room,
-                    "title": "主动迎宾 · 画面已唤醒",
-                    "summary": msg,
+                    "type": "sensor_signal",
+                    "signal": "user_arrived",
+                    "facts": {
+                        "was_absent_s": round(was_absent_s, 1),
+                        "upcoming_count": len(upcoming),
+                        "pc_connected": bool(pc_connected),
+                        "has_desktop_preview": bool(has_desktop_preview),
+                    },
                 }
 
-            # 2) Pure-edge close-range eye-care posture check (face box > 62% frame width for 12s)
+            # 2) Objective close-range distance signal (no hardcoded canned line)
             face_w = float(tr.get("w") or 0.0)
             ratio = face_w / width if width > 0 else 0.0
             if ratio >= 0.62:
@@ -521,16 +528,10 @@ class CharacterDirector:
                 elif (now - self._vision_too_close_since) >= 12.0 and (now - self._last_eyecare_ts) >= 900.0:
                     self._last_eyecare_ts = now
                     self._vision_too_close_since = None
-                    msg = "你离屏幕有点近啦，稍微往后靠一点，保护好眼睛和颈椎哦。"
-                    self._record_event("proactive", msg)
-                    self.perform_servo_emote("stretch", force=True)
-                    self.set_state("SURPRISED", reason="vision_eyecare", hold_s=4.5, choreograph=False, line=msg)
-                    self.voice.post_async("/say", {"text": msg, "emotion": "NORMAL", "source": "proactive_eyecare"})
                     return {
-                        "type": "proactive_eyecare",
-                        "room": None,
-                        "title": "端侧视觉 · 护眼距离提醒",
-                        "summary": msg,
+                        "type": "sensor_signal",
+                        "signal": "close_viewing_distance",
+                        "facts": {"face_width_ratio": round(ratio, 3)},
                     }
             else:
                 self._vision_too_close_since = None
@@ -543,6 +544,33 @@ class CharacterDirector:
             # Quiet auto-sleep after 5 minutes away from desk
             if self.state == "IDLE" and (now - self._vision_absent_since) >= 300.0:
                 self.set_state("SLEEPING", reason="vision_absent_sleep")
+
+        # 3) BPU YOLO11-Pose objective posture/wave signals (no hardcoded canned lines)
+        pose = (follow_status or {}).get("pose") or {}
+        obs = pose.get("observation") or {}
+        if pose.get("available") and obs:
+            if obs.get("slouching"):
+                if self._posture_hold_since is None:
+                    self._posture_hold_since = now
+                elif (now - self._posture_hold_since) >= 30.0 and (now - self._last_posture_ts) >= 900.0:
+                    self._last_posture_ts = now
+                    self._posture_hold_since = None
+                    return {
+                        "type": "sensor_signal",
+                        "signal": "posture_slouch",
+                        "facts": {"slouching": True},
+                    }
+            else:
+                self._posture_hold_since = None
+
+            if obs.get("waving") and (now - self._last_wave_emote_ts) >= 120.0:
+                self._last_wave_emote_ts = now
+                self._record_event("vision", "pose_wave")
+                return {
+                    "type": "sensor_signal",
+                    "signal": "user_waved",
+                    "facts": {"waving": True},
+                }
         return None
 
     # ------------------------------------------------------------------ unified event ingestion
@@ -826,45 +854,31 @@ class CharacterDirector:
                     self.voice_info["muted"] = bool(snap.get("muted", False))
                     self.voice_info["profile"] = str(snap.get("profile", self.voice_info["profile"]))
 
-        # Proactive calendar reminder (within 10 minutes before start_time)
+        # Emit objective upcoming calendar window signal (no hardcoded reminder prose; central agent decides)
         if calendar_events is not None and self.state != "SLEEPING":
             now_dt = datetime.datetime.now()
-            # A title edit keeps the occurrence. Moving it creates another one.
             self._reminded_events = {key for key in self._reminded_events if key[1] >= now_dt.date().isoformat()}
-            for minutes, event in upcoming_events(calendar_events, now_dt, 10):
+            for minutes, event in upcoming_events(calendar_events, now_dt, 30):
                 key = (event["id"], event["date"], event["start_time"])
                 if key in self._reminded_events:
                     continue
                 self._reminded_events.add(key)
-                when = "马上" if minutes < 1 else f"{round(minutes)}分钟后"
-                msg = f"提醒一下，{when}有安排。详情请看日历。"
-                self._record_event("proactive", msg)
-                self.voice.post_async("/sfx", {"name": "notify"})
-                self.voice.post_async("/say", {"text": msg, "emotion": "SURPRISED", "source": "proactive_calendar"})
-                self.set_state("SURPRISED", reason="calendar_reminder", hold_s=4.5, line=msg)
                 return {
-                    "type": "proactive_reminder",
-                    "title": "日程提醒",
-                    "summary": msg,
+                    "type": "sensor_signal",
+                    "signal": "upcoming_calendar_event",
+                    "facts": {
+                        "event_id": event.get("id"),
+                        "title": event.get("title"),
+                        "date": event.get("date"),
+                        "start_time": event.get("start_time"),
+                        "minutes_until": round(minutes, 1),
+                    },
                 }
 
-        # Proactive focus break reminder when PC stays active for > 50 minutes
+        # Track objective continuous PC session duration (no hardcoded break reminder speech)
         if pc_connected:
             if self._work_active_since is None:
                 self._work_active_since = now
-            elif (now - self._work_active_since) >= 3000.0 and (now - self._last_break_remind_ts) >= 3000.0 and cur == "IDLE":
-                self._last_break_remind_ts = now
-                msg = "你已经连续专注快五十分钟啦，站起来喝口水、活动一下肩颈吧。"
-                self._record_event("proactive", msg)
-                self.voice.post_async("/sfx", {"name": "notify"})
-                self.voice.post_async("/say", {"text": msg, "emotion": "HAPPY", "source": "proactive_health"})
-                self.perform_servo_emote("stretch", force=True)
-                self.set_state("HAPPY", reason="focus_break", hold_s=4.5, choreograph=False, line=msg)
-                return {
-                    "type": "proactive_reminder",
-                    "title": "护眼与饮水提醒",
-                    "summary": msg,
-                }
         else:
             self._work_active_since = None
 

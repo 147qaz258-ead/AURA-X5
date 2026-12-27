@@ -17,11 +17,13 @@ import websockets
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "firmware"))
 from agent_core import ActionProposal, SafetyGatedAgentCore
+from agent_hub import AgentHubHTTP, AgentHubService
 from bpu_vision import BPUUnavailableError, RDKX5BPUService
 from calendar_sync import CalendarHTTP, CalendarSync
 from character_director import CharacterDirector, VoiceControlClient
+from discovery_beacon import start_discovery_beacon
 from edge_ocr_reviewer import EdgeOCRReviewer
-from face_follow import FaceFollowHTTP, FaceFollowService, ServoController
+from face_follow import CameraController, FaceFollowHTTP, FaceFollowService, ServoController
 from hub_actions import apply_turntable_action, create_hub_capability_registry, dispatch_voice_http, execute_hub_action
 from kiosk_state import (
     append_history as _append_history, append_memory as _append_memory, apply_proactive_notice,
@@ -48,13 +50,12 @@ turntable = TurntableController(native_backend=NativePWMBackend())
 # Single servo owner. Manual web control, agent gestures and face-follow share it.
 servo_owner = ServoController(turntable, blocked=lambda: core.kill_latched)
 follow_service = FaceFollowService(servo_owner)
+camera_owner = CameraController(follow_service, blocked=lambda: core.kill_latched or bool(state_dict.get("privacy_shield")))
 ocr_reviewer = EdgeOCRReviewer()
 screen_ocr_processor = ScreenOCRProcessor()
 voice_client = VoiceControlClient()
 MAIN_LOOP = None
 ACTIVE_PROPOSALS: ProposalService | None = None
-_VOICE_LOOK_TEMP_FOLLOW = False
-_VOICE_LOOK_UNTIL = 0.0
 
 
 def _schedule_coro(coro):
@@ -184,17 +185,13 @@ async def _offer_voice_task(prompt):
     await broadcast_state()
 
 
-def _clear_voice_temp_follow() -> None:
-    global _VOICE_LOOK_TEMP_FOLLOW
-    _VOICE_LOOK_TEMP_FOLLOW = False
-
-
 hub_capabilities = create_hub_capability_registry(
     get_core=lambda: core,
     state_dict=state_dict,
     director=director,
     follow_service=follow_service,
     servo_owner=servo_owner,
+    camera_owner=camera_owner,
     voice_client=voice_client,
     schedule_coro=_schedule_coro,
     broadcast_json=lambda obj: broadcast_json(obj),
@@ -202,7 +199,7 @@ hub_capabilities = create_hub_capability_registry(
     sync_character=_sync_character_state,
     sync_turntable=_sync_turntable_state,
     offer_voice_task=_offer_voice_task,
-    clear_voice_temp_follow=_clear_voice_temp_follow,
+    clear_voice_temp_follow=lambda: None,
 )
 
 
@@ -225,15 +222,22 @@ def start_http_server(port: int = 8080, *, calendar=None):
     ACTIVE_PROPOSALS = paired_proposals
     bridge_service = PairedBridgeService(
         paired_calendar, paired_proposals, state_dict=state_dict, core=core,
-        follow_service=follow_service, servo_owner=servo_owner, apply_turntable=_apply_turntable_action,
+        follow_service=follow_service, servo_owner=servo_owner, camera_owner=camera_owner, apply_turntable=_apply_turntable_action,
         sync_turntable=_sync_turntable_state, append_history=append_history,
         schedule_broadcast=lambda: _schedule_coro(broadcast_state()),
     )
+    agent_hub_service = AgentHubService(
+        calendar_sync=paired_calendar, proposals=paired_proposals, state_dict=state_dict,
+        director=director, follow_service=follow_service, servo_owner=servo_owner,
+        camera_owner=camera_owner, hub_capabilities=hub_capabilities, voice_client=voice_client,
+        schedule_coro=_schedule_coro, broadcast_json=broadcast_json, broadcast_state=broadcast_state,
+    )
 
-    class AuraHTTPHandler(FaceFollowHTTP, PairedBridgeHTTP, ProposalHTTP, CalendarHTTP, SimpleHTTPRequestHandler):
+    class AuraHTTPHandler(AgentHubHTTP, FaceFollowHTTP, PairedBridgeHTTP, ProposalHTTP, CalendarHTTP, SimpleHTTPRequestHandler):
         calendar_sync = paired_calendar
         proposals = paired_proposals
         paired_bridge = bridge_service
+        agent_hub = agent_hub_service
 
         def calendar_private(self):
             return bool(state_dict["privacy_shield"])
@@ -273,32 +277,19 @@ def start_http_server(port: int = 8080, *, calendar=None):
             return False
 
         def do_POST(self):
-            if self._proposal_post() or self._bridge_post() or self.follow_post():
+            if self._agent_hub_post() or self._proposal_post() or self._bridge_post() or self.follow_post():
                 return
             if self.path == "/api/event":
                 if not self._require_private_client():
                     return
-                global _VOICE_LOOK_TEMP_FOLLOW, _VOICE_LOOK_UNTIL
                 try:
                     ev = self._read_json_body()
-                    if str(ev.get("topic") or "") in ("voice.speech_start", "voice.transcript", "voice.wake"):
-                        if (not state_dict.get("privacy_shield") and not state_dict.get("kill_latched")
-                                and follow_service.camera.status().get("streaming")):
-                            if follow_service.mode == "idle":
-                                follow_service.set_mode("auto")
-                                _VOICE_LOOK_TEMP_FOLLOW = True
-                            if _VOICE_LOOK_TEMP_FOLLOW:
-                                _VOICE_LOOK_UNTIL = time.monotonic() + 28.0
                     res = director.handle_event(ev, has_pending_proposal=_has_pending_proposal())
                     is_local_sensor = self.client_address[0] in ("127.0.0.1", "::1")
                     for act in res.get("actions") or []:
                         if act.get("type") == "gesture_proposal_decision":
                             if is_local_sensor:
-                                decided = _decide_displayed(
-                                    act.get("decision"),
-                                    state_dict.get("approval_id"),
-                                    approved_by=str(act.get("approved_by") or "gesture_sen0202"),
-                                )
+                                decided = _decide_displayed(act.get("decision"), state_dict.get("approval_id"), approved_by=str(act.get("approved_by") or "gesture_sen0202"))
                                 if decided is not None:
                                     _schedule_coro(broadcast_json(decided))
                         else:
@@ -307,61 +298,36 @@ def start_http_server(port: int = 8080, *, calendar=None):
                         _sync_character_state(res.get("snapshot"))
                         _schedule_coro(broadcast_state())
                 except Exception as exc:
-                    self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 400)
-                    return
-                self._send_json({"ok": True, "state": director.state})
-                return
+                    return self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 400)
+                return self._send_json({"ok": True, "state": director.state})
             if self.path == "/api/agent/action":
                 if not self._require_private_client():
                     return
                 try:
                     result = _execute_hub_action(self._read_json_body())
                 except Exception as exc:
-                    self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 400)
-                    return
-                self._send_json(result, 200 if result.get("ok") else 400)
-                return
+                    return self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 400)
+                return self._send_json(result, 200 if result.get("ok") else 400)
             if self.path == "/api/character/state":
                 if not self._require_private_client():
                     return
                 try:
-                    payload = self._read_json_body()
-                    snap = director.set_state(
-                        str(payload.get("state") or "IDLE"),
-                        reason=str(payload.get("reason") or "http_api"),
-                        hold_s=payload.get("hold_s"),
-                        line=str(payload.get("line") or ""),
-                    )
+                    p = self._read_json_body()
+                    snap = director.set_state(str(p.get("state") or "IDLE"), reason=str(p.get("reason") or "http_api"), hold_s=p.get("hold_s"), line=str(p.get("line") or ""))
                 except Exception as exc:
-                    self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 400)
-                    return
-                self._send_json({"ok": True, "character": snap})
-                return
+                    return self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 400)
+                return self._send_json({"ok": True, "character": snap})
             if self.path == "/api/voice/control":
                 if not self._require_private_client():
                     return
                 try:
-                    code, reply = dispatch_voice_http(
-                        self._read_json_body(),
-                        voice_client=voice_client,
-                        director=director,
-                        sync_character=_sync_character_state,
-                        schedule_broadcast=lambda: _schedule_coro(broadcast_state()),
-                    )
+                    code, reply = dispatch_voice_http(self._read_json_body(), voice_client=voice_client, director=director, sync_character=_sync_character_state, schedule_broadcast=lambda: _schedule_coro(broadcast_state()))
                 except Exception as exc:
-                    self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 400)
-                    return
-                self._send_json(reply, code)
-                return
+                    return self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 400)
+                return self._send_json(reply, code)
             if self.path == "/api/servo/manual":
-                if not is_same_origin_local_request(
-                    self.client_address[0],
-                    self.headers.get("Host", ""),
-                    self.headers.get("Origin", ""),
-                    self.headers.get("Sec-Fetch-Site", ""),
-                ) or not self.headers.get("Origin", ""):
-                    self._send_json({"ok": False, "error": "Use the RDK page from the same local network"}, 403)
-                    return
+                if not is_same_origin_local_request(self.client_address[0], self.headers.get("Host", ""), self.headers.get("Origin", ""), self.headers.get("Sec-Fetch-Site", "")) or not self.headers.get("Origin", ""):
+                    return self._send_json({"ok": False, "error": "Use the RDK page from the same local network"}, 403)
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
                     if not 1 <= size <= 512 or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
@@ -373,16 +339,12 @@ def start_http_server(port: int = 8080, *, calendar=None):
                     code, reply = follow_service.manual(json.loads(raw))
                     _sync_turntable_state()
                 except (ValueError, OSError):
-                    self._send_json({"ok": False, "error": "Invalid request"}, 400)
-                    return
-                self._send_json(reply, code)
-                return
+                    return self._send_json({"ok": False, "error": "Invalid request"}, 400)
+                return self._send_json(reply, code)
             if self.path != "/api/screen-ocr":
-                super().do_POST()
-                return
+                return super().do_POST()
             if self.calendar_sync.cipher is None or not ocr_reviewer.ocr_ready:
-                self._calendar_reply(503)
-                return
+                return self._calendar_reply(503)
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 36 <= size <= MAX_REQUEST_BYTES or self.headers.get("Content-Type") != "application/octet-stream":
@@ -403,12 +365,13 @@ def start_http_server(port: int = 8080, *, calendar=None):
                 self._calendar_reply(200, reply, "application/octet-stream")
 
         def do_GET(self):
-            if self.follow_get() or self._calendar_get():
+            if self._agent_hub_get() or self.follow_get() or self._calendar_get():
                 return
             if self.path.startswith("/api/status"):
                 state_dict["soc_temp_c"] = read_soc_temp_c()
                 _sync_character_state()
                 state_dict["face_follow"] = follow_service.status()
+                state_dict["camera_control"] = camera_owner.status()
                 safe_state = sanitize_state_for_client(
                     state_dict, is_local_kiosk=(self.client_address[0] == "127.0.0.1")
                 )
@@ -425,11 +388,13 @@ def start_http_server(port: int = 8080, *, calendar=None):
             super().do_GET()
 
     AuraHTTPHandler.follow_service = follow_service
+    AuraHTTPHandler.camera_owner = camera_owner
 
     for candidate_port in (port, 18080, 18081):
         try:
             srv = ThreadingHTTPServer(("0.0.0.0", candidate_port), AuraHTTPHandler)
             threading.Thread(target=srv.serve_forever, daemon=True).start()
+            start_discovery_beacon(http_port=srv.server_port, state_dict=state_dict, calendar_sync=paired_calendar)
             return srv, srv.server_port
         except OSError:
             continue
@@ -483,6 +448,7 @@ async def ws_handler(websocket):
                 director=director,
                 follow_service=follow_service,
                 servo_owner=servo_owner,
+                camera_owner=camera_owner,
                 voice_client=voice_client,
                 local_kiosk=_local_kiosk,
                 display_proposal=_display_proposal,
@@ -500,42 +466,30 @@ async def ws_handler(websocket):
 
 
 async def telemetry_loop(calendar: CalendarSync):
-    global _VOICE_LOOK_TEMP_FOLLOW
     tick_count = 0
     while True:
         await asyncio.sleep(3.0)
         tick_count += 1
-        if _VOICE_LOOK_TEMP_FOLLOW and time.monotonic() >= _VOICE_LOOK_UNTIL:
-            _VOICE_LOOK_TEMP_FOLLOW = False
-            if follow_service.mode == "auto":
-                follow_service.set_mode("idle")
-                _sync_turntable_state()
-
+        camera_owner.tick()
         f_status = follow_service.status()
         state_dict["face_follow"] = f_status
+        state_dict["camera_control"] = camera_owner.status()
         if (f_status.get("camera") or {}).get("streaming"):
             state_dict["user_present"] = bool((f_status.get("tracker") or {}).get("state") == "locked")
+        else:
+            state_dict["user_present"] = None
         cal_events = calendar.status(private=bool(state_dict["privacy_shield"]))["events"]
-        vision_event = await asyncio.to_thread(
+        await asyncio.to_thread(
             director.observe_vision,
             f_status,
             calendar_events=cal_events,
             pc_connected=bool(state_dict.get("connected_pc")),
             has_desktop_preview=bool(state_dict.get("preview_b64")),
         )
-        nav = apply_proactive_notice(
-            core, state_dict, vision_event, banner="PROACTIVE VISION", agent="端侧视觉管家", scene="vision"
-        )
-        if nav:
-            await broadcast_json(nav)
-
-        reminder = await asyncio.to_thread(
+        await asyncio.to_thread(
             director.tick,
             calendar_events=cal_events if tick_count % 5 == 1 and not state_dict["privacy_shield"] else None,
             pc_connected=bool(state_dict.get("connected_pc")),
-        )
-        apply_proactive_notice(
-            core, state_dict, reminder, banner="PROACTIVE REMINDER", agent="主动管家", scene="reminder"
         )
         _sync_character_state()
         await broadcast_state()
@@ -547,9 +501,9 @@ async def main():
     ensure_hardware_ready()
     calendar = open_calendar()
     _, bound_http_port = start_http_server(18080, calendar=calendar)
-    if os.environ.get("AURA_ENABLE_FACE_FOLLOW", "1") == "1":
-        follow_service.start()
-    print(f"AURA-X5 V3 HDMI UI: http://0.0.0.0:{bound_http_port} | WS: ws://0.0.0.0:8765 | BPU={active_model_path}")
+    if camera_owner.policy == "always_on" and os.environ.get("AURA_ENABLE_FACE_FOLLOW", "1") == "1":
+        camera_owner.open(actor="boot", reason="常驻摄像头策略启动")
+    print(f"AURA-X5 V3 HDMI UI: http://0.0.0.0:{bound_http_port} | WS: ws://0.0.0.0:8765 | BPU={active_model_path} | CAM={camera_owner.policy}")
     print("Character Director active (8 states + voice/gesture/servo hub)", flush=True)
     async with websockets.serve(ws_handler, "0.0.0.0", 8765):
         await telemetry_loop(calendar)

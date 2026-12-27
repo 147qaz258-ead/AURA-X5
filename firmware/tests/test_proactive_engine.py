@@ -9,6 +9,27 @@ from datetime import datetime
 
 
 class ProactiveEngineTests(unittest.TestCase):
+    def test_zero_hardcoding_fails_fast_without_central_analyzer_and_respects_silent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. No central analyzer bound -> fails fast instead of fabricating heuristic proposals
+            engine_unbound = ProactiveEngine(store_path=Path(tmp) / "unbound.json")
+            res_unbound = engine_unbound.observe("VS Code", text_excerpt="随便一段文字")
+            self.assertFalse(res_unbound["ok"])
+            self.assertTrue(res_unbound["skipped"])
+            self.assertEqual(res_unbound["error"], "central_analyzer_not_configured")
+            self.assertEqual(engine_unbound.list_proposals(), [])
+
+            # 2. Central analyzer decides to stay silent -> zero interruption
+            engine_silent = ProactiveEngine(
+                store_path=Path(tmp) / "silent.json",
+                analyzer=lambda **_kw: {"silent": True},
+            )
+            res_silent = engine_silent.observe("VS Code", text_excerpt="日常编辑中")
+            self.assertTrue(res_silent["ok"])
+            self.assertTrue(res_silent["skipped"])
+            self.assertEqual(res_silent["reason"], "central_agent_silent")
+            self.assertEqual(engine_silent.list_proposals(), [])
+
     def test_time_is_not_invented_and_incomplete_events_cannot_be_approved(self):
         now = datetime(2026, 12, 31, 23, 55, tzinfo=CST)
         self.assertEqual(explicit_start("明天下午3点半答辩", now).isoformat(), "2027-01-01T15:30:00+08:00")
@@ -16,7 +37,19 @@ class ProactiveEngineTests(unittest.TestCase):
         for raw in ("明天评审", "10:30 开会", "2026-02-30 10:30 评审", "今天或明天 14:00"):
             self.assertIsNone(explicit_start(raw, now))
         with tempfile.TemporaryDirectory() as tmp:
-            engine = ProactiveEngine(store_path=Path(tmp) / "p.json", allow_cloud=False)
+            # Central analyzer returns a fabricated timestamp for ambiguous text -> anti-hallucination guard strips it
+            engine = ProactiveEngine(
+                store_path=Path(tmp) / "p.json",
+                analyzer=lambda **_kw: {
+                    "title": "待补日期或时间 · 群聊",
+                    "summary": "明天评审",
+                    "category": "schedule",
+                    "action_type": "create_calendar_event",
+                    "action_label": "写入日历",
+                    "action_payload": {"title": "架构评审", "start_at": "2026-12-15T10:00:00+08:00"},
+                    "provider": "central_agent",
+                },
+            )
             prop = engine.observe("群聊", text_excerpt="明天评审")["proposal"]
             self.assertEqual(prop["action_payload"]["start_at"], "")
             self.assertFalse(engine.decide("approve", prop["id"])["ok"])
@@ -50,6 +83,18 @@ class ProactiveEngineTests(unittest.TestCase):
                 text_excerpt="明天上午10点举行地瓜派方案答辩评审",
                 source="pc_panel",
                 force=True,
+                structured_proposal={
+                    "title": "地瓜派方案答辩评审",
+                    "summary": "明天上午10点举行地瓜派方案答辩评审",
+                    "category": "schedule",
+                    "action_type": "create_calendar_event",
+                    "action_label": "写入日历",
+                    "action_payload": {
+                        "title": "地瓜派方案答辩评审",
+                        "start_at": "2026-12-28T10:00:00+08:00",
+                    },
+                    "provider": "central_agent",
+                },
             )
             self.assertTrue(res["ok"])
             self.assertFalse(res["skipped"])
@@ -85,55 +130,21 @@ class ProactiveEngineTests(unittest.TestCase):
                 store_path=Path(tmp) / "proposals.json",
                 env_file=Path(tmp) / "missing.env",
                 auto_dedupe_window_s=60.0,
+                analyzer=lambda **_kw: {
+                    "title": "复制核心结论",
+                    "summary": "提炼要点供粘贴",
+                    "category": "research",
+                    "action_type": "copy_clipboard",
+                    "action_label": "复制",
+                    "action_payload": {"clipboard_text": "1. 核心结论"},
+                    "provider": "central_agent",
+                },
             )
-            r1 = engine.observe("VS Code", "Code.exe", "测试鼠标演示", source="auto_watch", force=False)
-            r2 = engine.observe("VS Code", "Code.exe", "测试鼠标演示", source="auto_watch", force=False)
+            r1 = engine.observe("VS Code", "Code.exe", "测试上下文", source="auto_watch", force=False)
+            r2 = engine.observe("VS Code", "Code.exe", "测试上下文", source="auto_watch", force=False)
             self.assertFalse(r1["skipped"])
             self.assertTrue(r2["skipped"])
-            self.assertEqual(r1["proposal"]["action_type"], "pc_safe_mouse_demo")
-
-    def test_local_qwen_offline_inference_and_anti_hallucination_date_guard(self):
-        class FakeLocalQwen:
-            def __init__(self, reply: str):
-                self.reply = reply
-                self.calls = 0
-
-            def chat(self, _user_text: str, system_prompt: str = "", max_tokens: int = 260) -> str:
-                self.calls += 1
-                return self.reply
-
-        with tempfile.TemporaryDirectory() as tmp:
-            # 1. Local Qwen2.5-1.5B handles semantic summary offline
-            qwen_ok = FakeLocalQwen(
-                '```json\n{"title":"整理答辩提纲","summary":"提炼3条核心亮点供复制","category":"research",'
-                '"action_type":"copy_clipboard","action_label":"复制提纲","action_payload":{"clipboard_text":"1. 纯离线架构"}}\n```'
-            )
-            eng = ProactiveEngine(
-                store_path=Path(tmp) / "p1.json",
-                allow_cloud=False,
-                prefer_local_llm=True,
-                local_llm_client=qwen_ok,
-            )
-            res = eng.observe("设计笔记", "Code.exe", "帮我提炼一下 AURA-X5 亮点", force=True)
-            self.assertEqual(qwen_ok.calls, 1)
-            self.assertEqual(res["proposal"]["provider"], "rdk_qwen2.5_1.5b")
-            self.assertEqual(res["proposal"]["action_type"], "copy_clipboard")
-
-            # 2. Fabricated calendar timestamp from 1.5B is stripped when source lacks explicit date+time
-            qwen_hallucinated = FakeLocalQwen(
-                '{"title":"项目评审","summary":"明天评审","category":"schedule","action_type":"create_calendar_event",'
-                '"action_label":"写入日历","action_payload":{"title":"项目评审","start_at":"2026-12-15T10:00:00+08:00"}}'
-            )
-            eng2 = ProactiveEngine(
-                store_path=Path(tmp) / "p2.json",
-                allow_cloud=False,
-                prefer_local_llm=True,
-                local_llm_client=qwen_hallucinated,
-            )
-            res2 = eng2.observe("群聊", "WeChat.exe", "明天评审", force=True)
-            self.assertEqual(res2["proposal"]["provider"], "rdk_qwen2.5_1.5b")
-            self.assertEqual(res2["proposal"]["action_payload"]["start_at"], "")
-            self.assertFalse(eng2.decide("approve", res2["proposal"]["id"])["ok"])
+            self.assertEqual(r1["proposal"]["action_type"], "copy_clipboard")
 
 
 if __name__ == "__main__":

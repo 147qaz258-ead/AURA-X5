@@ -202,6 +202,35 @@ class TelemetryCollector:
         self._cpu_cores_pct = cores
         return total, cores
 
+    def _probe_dsh_status(self, port: int = 3080, service_active: bool = False) -> str:
+        """Distinguish LAN-reachable DSH (:3080), loopback-only binding, and stopped state."""
+        import socket
+
+        def _tcp_open(host: str) -> bool:
+            try:
+                with socket.create_connection((host, port), timeout=0.18):
+                    return True
+            except OSError:
+                return False
+
+        # Detect non-loopback LAN IP of this board
+        lan_ip = ""
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                s.connect(("10.255.255.255", 1))
+                lan_ip = str(s.getsockname()[0])
+            finally:
+                s.close()
+        except OSError:
+            lan_ip = ""
+
+        if lan_ip and not lan_ip.startswith("127.") and _tcp_open(lan_ip):
+            return "lan_ready"
+        if _tcp_open("127.0.0.1"):
+            return "local_only"
+        return "starting" if service_active else "stopped"
+
     def _sample_services(self) -> dict[str, bool]:
         now = time.monotonic()
         if self._services_cache and (now - self._services_ts) < 3.0:
@@ -220,6 +249,9 @@ class TelemetryCollector:
         except Exception:
             for unit in SERVICE_UNITS:
                 out[unit] = False
+        self._dsh_status = self._probe_dsh_status(3080, service_active=out.get("aura-dsh", False))
+        # Only report aura-dsh online if LAN port 3080 is actually reachable, avoiding green-vs-offline contradiction
+        out["aura-dsh"] = self._dsh_status == "lan_ready"
         self._services_cache = out
         self._services_ts = now
         return dict(out)
@@ -301,6 +333,7 @@ class TelemetryCollector:
                 "mode": follow_status.get("mode"),
                 "uptime_s": follow_status.get("uptime_s"),
                 "camera": follow_status.get("camera") or {},
+                "control": state_dict.get("camera_control") or {},
                 "detector": follow_status.get("detector") or {},
                 "tracker": follow_status.get("tracker") or {},
                 "controller": follow_status.get("controller") or {},
@@ -362,6 +395,7 @@ class TelemetryCollector:
                 "proactive_total": len(proactive_proposals),
                 "dsh_port": 3080,
                 "dsh_active": bool(services.get("aura-dsh", False)),
+                "dsh_status": getattr(self, "_dsh_status", "lan_ready" if services.get("aura-dsh") else "stopped"),
                 "privacy_shield": bool(state_dict.get("privacy_shield", False)),
                 "kill_latched": bool(state_dict.get("kill_latched", False)),
             },

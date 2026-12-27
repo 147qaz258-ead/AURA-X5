@@ -83,7 +83,10 @@ class FaceFollowService:
         # the "firmware." package prefix. Support both.
         self.pose_pipeline = None
         self.pose_every_n = 10
+        self.pose_servo_enabled = False
         self._pose_seq = 0
+        self._pose_last_move_ts = 0.0
+        self._pose_moves = 0
         try:
             try:
                 from firmware.yolo_pose_pipeline import YoloPosePipeline
@@ -122,6 +125,11 @@ class FaceFollowService:
             self._thread.join(timeout=2.5)
             self._thread = None
         self.camera.stop()
+        with self._lock:
+            self._rendered = b""
+            self._rendered_seq = -1
+            self._last_seq = -1
+            self.tracker.reset()
 
     # ---- commands --------------------------------------------------
     def set_mode(self, mode: str) -> dict:
@@ -313,6 +321,44 @@ class FaceFollowService:
             )
         return img
 
+    def _maybe_pose_turntable(self, obs, now: float) -> None:
+        """Drive the turntable from BPU pose when face-follow is not steering.
+
+        Priority order for the shared servo (MG996R):
+          1. face-follow AUTO mode actively steering (face locked)
+          2. embodied gesture preemption (agent emotes / glance)
+          3. pose head-tracking (this path) — only while idle, no live face
+             lock, and pose sees a person. Angle steps are rate-limited to
+             one move per 1.2s and clamped to the tracker's safe range.
+        """
+        if not obs or not self.pose_servo_enabled:
+            return
+        try:
+            if self.mode == MODE_AUTO:
+                return
+            if self.tracker.status().get("state") == "locked":
+                return
+            if getattr(self.servo, "is_auto_preempted", lambda _t=None: False)(now):
+                return
+            if not obs.get("person_detected"):
+                return
+            target = int(obs.get("suggested_turntable_deg") or 90)
+            current = int(round(self.servo.angle))
+            if abs(target - current) < 5:
+                return
+            if now - self._pose_last_move_ts < 1.2:
+                return
+            self._pose_last_move_ts = now
+            result = self.servo.set_angle(target, source="pose")
+            if not result.get("ok"):
+                self._errors += 1
+                self._last_error = f"pose servo: {result.get('error')}"
+            else:
+                self._pose_moves += 1
+        except Exception as exc:
+            self._errors += 1
+            self._last_error = f"pose turntable: {exc}"
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             frame = self.camera.get_frame()
@@ -368,7 +414,8 @@ class FaceFollowService:
                 if self._pose_seq >= self.pose_every_n:
                     self._pose_seq = 0
                     try:
-                        self.pose_pipeline.infer_bgr(bgr)
+                        obs = self.pose_pipeline.infer_bgr(bgr)
+                        self._maybe_pose_turntable(obs, t_detect)
                     except Exception as exc:
                         self._errors += 1
                         self._last_error = f"pose: {exc}"
@@ -420,4 +467,5 @@ class FaceFollowService:
                     if self.pose_pipeline is not None
                     else {"available": False}
                 ),
+                "pose_turntable_moves": self._pose_moves,
             }

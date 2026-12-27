@@ -1,19 +1,23 @@
-import { mountCompanions } from './companions.js?v=2';
-import { mountProjection } from './projection.js?v=1';
+import { mountCompanions } from './companions.js?v=3';
+import { mountProjection } from './projection.js?v=2';
 import { launch } from './flight.js?v=5';
 import { mountSky } from './sky.js?v=2';
-import { mountCalendar } from './calendar.js?v=5';
+import { mountCalendar } from './calendar.js?v=6';
+import { mountPlayground } from './playground.js?v=5';
+import { createHudManager, createRuntimeBus, formatCharStateLabel } from './runtime_bus.js?v=1';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const demo = new URLSearchParams(location.search).has('demo');
 const stage = $('#stage');
+
 const rooms = [
   { id: 'now', label: '此刻', icon: 'orbit', pose: 'idle', line: '我在这里，有事就叫我。' },
   { id: 'calendar', label: '日历', icon: 'calendar', pose: 'read', line: '选一天，我帮你翻翻安排。' },
+  { id: 'playground', label: '工坊', icon: 'spark', pose: 'work', line: '这里是大家一起干活的工坊。' },
   { id: 'inbox', label: '收件箱', icon: 'inbox', pose: 'work', line: '手头有杂事的话，交给我吧。' },
-  { id: 'memory', label: '投屏', icon: 'scan', pose: 'read', line: '想找之前的记录？我来翻翻。' },
-  { id: 'hw', label: '设置', icon: 'chip', pose: 'think', line: '声音、角色和舵机都在这儿调整。' },
+  { id: 'memory', label: '投屏', icon: 'scan', pose: 'read', line: '想看电脑画面或最近记忆？点这里就行。' },
+  { id: 'hw', label: '设置', icon: 'chip', pose: 'think', line: '声音、状态和朝向都在这里调整。' },
 ];
 
 const paths = {
@@ -32,14 +36,15 @@ const paths = {
   search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/>',
   screen: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const empty = (symbol, title, detail = '') => `<div class="empty">${icon(symbol)}<strong>${escape(title)}</strong>${detail ? `<span>${escape(detail)}</span>` : ''}</div>`;
-const text = (selector, value) => { const el = $(selector); if (el.textContent !== value) el.textContent = value; };
+const text = (selector, value) => { const el = $(selector); if (el && el.textContent !== value) el.textContent = value; };
 const replace = (selector, markup) => {
   const el = $(selector);
-  if (el.dataset.markup === markup) return;
+  if (!el || el.dataset.markup === markup) return;
   el.innerHTML = markup;
   el.dataset.markup = markup;
 };
@@ -47,64 +52,107 @@ const replace = (selector, markup) => {
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const ease = 'cubic-bezier(.22, 1, .36, 1)';
 const params = new URLSearchParams(location.search);
-const lite = !params.has('3d') && (params.has('lite') || location.hostname==='127.0.0.1' && location.port==='18080');
-stage.classList.toggle('lite',lite);
+const lite = !params.has('3d') && (params.has('lite') || (location.hostname === '127.0.0.1' && location.port === '18080'));
+stage.classList.toggle('lite', lite);
 mountSky(stage, reduceMotion);
+
+const runtimeBus = createRuntimeBus();
+const hud = createHudManager({
+  gestureHud: $('#gesture-hud'),
+  volumeHud: $('#volume-hud'),
+  volumeFill: $('#volume-hud-fill'),
+  volumeVal: $('#volume-hud-val'),
+  announcement: $('#announcement'),
+});
+
+// Single shared navigation dock owned directly by #stage so active tab and visible room can never diverge.
+const sharedDock = document.createElement('nav');
+sharedDock.className = 'dock';
+sharedDock.setAttribute('aria-label', '场景导航');
+sharedDock.dataset.noSwipe = '1';
+sharedDock.innerHTML = rooms
+  .map(item => `<button type="button" class="nav-button" data-nav="${item.id}">${icon(item.icon)}<span>${item.label}</span></button>`)
+  .join('');
 
 function makeWorld(room) {
   const world = document.createElement('section');
   world.className = 'world';
   world.dataset.room = room.id;
   world.innerHTML = `
-
     <header class="world-header">
-      <div class="wordmark"><span class="brand-icon">${icon('orbit')}</span><div class="brand-text"><span class="brand-name">AURA X5</span><span class="brand-detail">COMPANION</span></div></div>
-      <div class="head-right"><div class="status" data-tone="offline"><i></i><span>连接中</span></div>${room.id === 'now' ? '<button class="gaze paint-toggle" data-action="palette" aria-expanded="false" aria-controls="paint-box">装扮</button><button class="gaze gaze-toggle" data-action="gaze" aria-label="观星模式" aria-pressed="false">' + icon('spark') + '观星</button>' : '<div class="clock"><time class="clock-time">--:--</time><span class="clock-date"></span></div>'}</div>
-    </header>
-    <nav class="dock" aria-label="场景导航">
-      ${rooms.map(item => `<button class="nav-button" data-nav="${item.id}"${item === room ? ' aria-current="page"' : ''}>${icon(item.icon)}${item.label}</button>`).join('')}
-    </nav>`;
-  world.insertBefore($(`#room-${room.id}`).content.cloneNode(true), $('.dock', world));
-  for (const el of $$('[data-icon], [data-heading]', world)) el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon || el.dataset.heading));
-  mountCompanions(world,room.id,reduceMotion);
+      <div class="wordmark"><span class="brand-icon">${icon('orbit')}</span><div class="brand-text"><span class="brand-name">AURA X5</span><span class="brand-detail">桌面搭档</span></div></div>
+      <div class="head-right"><button type="button" class="status" data-action="open-pairing-help" data-tone="offline" title="查看设备连接与配对指引"><i></i><span>连接中</span></button>${room.id === 'now' ? '<button type="button" class="gaze paint-toggle" data-action="palette" aria-expanded="false" aria-controls="paint-box">装扮</button><button type="button" class="gaze gaze-toggle" data-action="gaze" aria-label="观星模式" aria-pressed="false">' + icon('spark') + '观星</button>' : '<div class="clock"><time class="clock-time">--:--</time><span class="clock-date"></span></div>'}</div>
+    </header>`;
+  world.append($(`#room-${room.id}`).content.cloneNode(true));
+  for (const el of $$('[data-icon], [data-heading]', world)) {
+    el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon || el.dataset.heading));
+  }
+  mountCompanions(world, room.id, reduceMotion, room.id === 'now' ? sharedDock : null);
   world.hidden = true;
+  world.inert = true;
+  world.setAttribute('aria-hidden', 'true');
   stage.append(world);
   room.world = world;
 }
 
 for (const room of rooms) makeWorld(room);
-const projection = mountProjection({ $, replace, icon });
-if (demo) $('#face-follow-entry').hidden=true;
-let active=rooms[0];
-const pilot=launch(stage,reduceMotion,lite);
-stage.dataset.room=active.id;
+stage.append(sharedDock);
+
+const projection = mountProjection({ $, replace, icon, dockEl: sharedDock });
+const playground = mountPlayground({
+  $,
+  replace,
+  runtimeBus,
+  onNotify: (msg, tone) => hud.showToast(msg, { tone }),
+});
+if (!demo) playground.bind();
+if (demo) {
+  const faceEntry = $('#face-follow-entry');
+  if (faceEntry) faceEntry.hidden = true;
+}
+
+const initialRoomId = params.get('room');
+let active = rooms.find(r => r.id === initialRoomId) || rooms[0];
+const pilot = launch(stage, reduceMotion, lite);
+stage.dataset.room = active.id;
+
 let busy = false;
 let gesture = null;
 let ignoreClickUntil = 0;
 let socket;
+let reconnectTimer = null;
 let snapshot = {};
 let privacy = false;
 let pcOnline = false;
 let lastSkitNonce = null;
-let noticeTimer;
-function react(pose, line, duration = 2300) {
-  if (busy) return;
-  if (active.id==='now') pilot.react(pose,line,duration);
-  else if (active.id!=='memory') {
-    const toast=$('#announcement');
-    toast.textContent=line;
-    toast.className='notice';
-    clearTimeout(noticeTimer);
-    noticeTimer=setTimeout(()=>toast.className='visually-hidden',duration);
+let latestProactiveNotice = null;
+let latestPairingCode = null;
+let calendarTimer = null;
+
+function syncDockSelection(roomId) {
+  for (const btn of $$('.nav-button', sharedDock)) {
+    const isCurrent = btn.dataset.nav === roomId;
+    if (isCurrent) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
   }
+  const shelf = $('.shelf', sharedDock);
+  if (shelf) shelf.hidden = roomId !== 'now';
 }
 
-function paint(id, animate=true) {
-  if (!['0','1','2'].includes(id)) id='0';
-  for (const b of $$('[data-paint]')) b.setAttribute('aria-pressed',String(b.dataset.paint===id));
-  pilot.paint(Number(id),animate);
+function react(pose, line, duration = 2400, tone = 'info') {
+  if (busy) return;
+  const cleanLine = String(line ?? '').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/^#{1,6}\s+/gm, '').trim();
+  if (!cleanLine) return;
+  if (active.id === 'now') pilot.react(pose, cleanLine, duration);
+  else hud.showToast(cleanLine, { tone, duration });
+}
+
+function paint(id, animate = true) {
+  if (!['0', '1', '2'].includes(id)) id = '0';
+  for (const b of $$('[data-paint]')) b.setAttribute('aria-pressed', String(b.dataset.paint === id));
+  pilot.paint(Number(id), animate);
   if (animate) {
-    try { localStorage.setItem('aura-paint',id); } catch { /* kiosk */ }
+    try { localStorage.setItem('aura-paint', id); } catch { /* kiosk */ }
   }
 }
 
@@ -120,67 +168,139 @@ function expose(room, interactive) {
 }
 
 function palette(open) {
-  $('#paint-box').hidden = !open;
-  $('.paint-toggle').setAttribute('aria-expanded',String(open));
+  const box = $('#paint-box');
+  const toggle = $('.paint-toggle');
+  if (box) box.hidden = !open;
+  if (toggle) toggle.setAttribute('aria-expanded', String(open));
 }
 
-function switchRoom(next, drag=0) {
+function openPairingHelp(code = null) {
+  const modal = $('#pairing-modal');
+  if (!modal) return;
+  const codeBox = $('#pairing-code-box');
+  const digitsEl = $('#pairing-code-digits');
+  const summaryEl = $('#pairing-status-summary');
+  const activeCode = code || latestPairingCode;
+  if (codeBox && digitsEl) {
+    codeBox.hidden = !activeCode;
+    if (activeCode) digitsEl.textContent = activeCode;
+  }
+  if (summaryEl) {
+    const rt = runtimeBus.getState();
+    summaryEl.textContent =
+      rt.mode === 'paired_online'
+        ? '当前状态：已连接电脑，日历与主动提醒同步正常。'
+        : rt.mode === 'board_only'
+          ? '当前状态：设备主控服务在线，等待与电脑端完成配对连接。'
+          : '当前状态：尚未连接到本地设备主控服务（端口 8765 / 18080）。';
+  }
+  modal.hidden = false;
+}
+
+function closePairingHelp() {
+  const modal = $('#pairing-modal');
+  if (modal) modal.hidden = true;
+}
+
+function renderProactiveCard() {
+  const card = $('#proactive-card');
+  if (!card) return;
+  const show = Boolean(latestProactiveNotice && !privacy);
+  card.hidden = !show;
+  if (show) {
+    text('#proactive-card-title', latestProactiveNotice.title || '主动提醒');
+    text('#proactive-card-body', latestProactiveNotice.body || '');
+  }
+}
+
+function switchRoom(next, drag = 0) {
   if (!next || next === active || busy) return;
   if (gesture) {
     if (gesture.frame) cancelAnimationFrame(gesture.frame);
     clearPreview(gesture);
-    gesture=null;
+    gesture = null;
   }
-  const old=active;
-  $('#announcement').className='visually-hidden';
-  const keyboard=old.world.contains(document.activeElement) && document.activeElement.matches('.nav-button:focus-visible');
+  const old = active;
+  hud.clearAll();
+  const keyboard = document.activeElement?.matches('.nav-button:focus-visible');
   setGazing(false);
   palette(false);
   pilot.skip();
   pilot.room(next.id);
-  old.world.hidden=true;
-  old.world.inert=true;
-  old.world.style.transform=next.world.style.transform='';
-  active=next;
-  expose(active,true);
-  if (old.id==='memory' || active.id==='memory') {
-    projection.open(active.id==='memory',snapshot);
-    if (old.id==='memory') stage.dispatchEvent(new Event('sky-resume'));
+
+  old.world.hidden = true;
+  old.world.inert = true;
+  old.world.setAttribute('aria-hidden', 'true');
+  old.world.style.transform = next.world.style.transform = '';
+
+  active = next;
+  expose(active, true);
+  syncDockSelection(active.id);
+
+  if (old.id === 'memory' || active.id === 'memory') {
+    projection.open(active.id === 'memory', snapshot);
+    if (old.id === 'memory') stage.dispatchEvent(new Event('sky-resume'));
   }
   renderRoom(snapshot);
+
   if (!reduceMotion.matches) {
-    const panel = $('.panel:not([hidden])',next.world);
-    const direction = Math.sign(rooms.indexOf(next)-rooms.indexOf(old));
-    if (panel && next.id!=='memory') {
-      panel.getAnimations().forEach(a=>a.cancel());
-      panel.animate([{transform:offset(direction*(drag ? 32 : 15)),opacity:.7},{transform:'none',opacity:1}],
-        {duration:lite ? 145 : 210,easing:ease});
+    const panel = $('.panel:not([hidden])', next.world);
+    const direction = Math.sign(rooms.indexOf(next) - rooms.indexOf(old));
+    if (panel && next.id !== 'memory') {
+      panel.getAnimations().forEach(a => a.cancel());
+      panel.animate(
+        [{ transform: offset(direction * (drag ? 32 : 15)), opacity: 0.7 }, { transform: 'none', opacity: 1 }],
+        { duration: lite ? 145 : 210, easing: ease },
+      );
     }
   }
-  if (keyboard) $('[aria-current="page"]',next.world).focus({preventScroll:true});
+  if (keyboard) $('[aria-current="page"]', sharedDock)?.focus({ preventScroll: true });
 }
 
 function sibling(direction) { return rooms[rooms.indexOf(active) + direction]; }
 
+function isInteractiveControl(target) {
+  return Boolean(target?.closest('.dock, button, input, select, textarea, a, [data-no-swipe]'));
+}
+
 stage.addEventListener('pointerdown', event => {
-  if (stage.classList.contains('arriving')) {ignoreClickUntil=performance.now()+350;pilot.skip(); return;}
+  if (stage.classList.contains('arriving')) {
+    pilot.skip();
+    // Never swallow clicks on real buttons/controls during arrival animation.
+    if (isInteractiveControl(event.target)) return;
+    ignoreClickUntil = performance.now() + 260;
+    return;
+  }
   if (busy || !event.isPrimary || event.button !== 0) return;
+  if (isInteractiveControl(event.target)) return;
+
   const rapidTap = event.pointerType === 'touch' && performance.now() < ignoreClickUntil;
   ignoreClickUntil = 0;
 
   const scroller = event.target.closest('[data-scroll]');
   gesture = {
-    pointer: event.pointerId, x: event.clientX, y: event.clientY,
-    started: performance.now(), month: Boolean(event.target.closest('[data-month-gesture]')),
-    scroller, scrollTop: scroller?.scrollTop, mouse: event.pointerType === 'mouse',
+    pointer: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    started: performance.now(),
+    month: Boolean(event.target.closest('[data-month-gesture]')),
+    scroller,
+    scrollTop: scroller?.scrollTop,
+    mouse: event.pointerType === 'mouse',
     rapidTap: rapidTap ? event.target.closest('button') : null,
-    dx: 0, visual: 0, next: null, axis: null, frame: 0,
+    dx: 0,
+    visual: 0,
+    next: null,
+    axis: null,
+    frame: 0,
   };
 });
 
 function clearPreview(drag) {
   if (drag.next) {
     drag.next.world.hidden = true;
+    drag.next.world.inert = true;
+    drag.next.world.setAttribute('aria-hidden', 'true');
     drag.next.world.style.transform = '';
   }
 }
@@ -199,10 +319,10 @@ function previewSwipe(drag) {
   if (next !== drag.next) {
     clearPreview(drag);
     drag.next = next;
-    if (next) { expose(next, false); }
+    if (next) expose(next, false);
   }
   const w = stage.clientWidth;
-  drag.visual = Math.sign(drag.dx) * Math.min(next ? w * .72 : 30, Math.abs(drag.dx) * (next ? 1 : .18));
+  drag.visual = Math.sign(drag.dx) * Math.min(next ? w * 0.72 : 30, Math.abs(drag.dx) * (next ? 1 : 0.18));
   active.world.style.transform = offset(drag.visual);
   if (next) next.world.style.transform = offset(dir * w + drag.visual);
 }
@@ -212,8 +332,8 @@ stage.addEventListener('pointermove', event => {
   if (!drag || drag.pointer !== event.pointerId) return;
   drag.dx = event.clientX - drag.x;
   const dy = event.clientY - drag.y;
-  if (!drag.axis && Math.max(Math.abs(drag.dx), Math.abs(dy)) >= 10) {
-    drag.axis = Math.abs(drag.dx) > Math.abs(dy) * 1.15 ? 'x' : 'y';
+  if (!drag.axis && Math.max(Math.abs(drag.dx), Math.abs(dy)) >= 14) {
+    drag.axis = Math.abs(drag.dx) > Math.abs(dy) * 1.25 ? 'x' : 'y';
     if (drag.axis === 'x' || (drag.mouse && drag.scroller)) stage.setPointerCapture(drag.pointer);
   }
   if (drag.axis === 'y' && drag.mouse && drag.scroller) drag.scroller.scrollTop = drag.scrollTop - dy;
@@ -227,18 +347,17 @@ async function endGesture(event) {
   gesture = null;
   if (drag.frame) cancelAnimationFrame(drag.frame);
   if (!drag.axis) {
-    // Chromium can suppress a native click on the first tap immediately after a swipe.
     if (event.type === 'pointerup' && drag.rapidTap && event.target.closest('button') === drag.rapidTap) {
-      ignoreClickUntil = performance.now() + 280;
+      ignoreClickUntil = performance.now() + 220;
       drag.rapidTap.click();
     }
     return;
   }
-  if (drag.axis === 'x' || (drag.mouse && drag.scroller)) ignoreClickUntil = performance.now() + 280;
+  if (drag.axis === 'x' || (drag.mouse && drag.scroller)) ignoreClickUntil = performance.now() + 220;
   if (drag.axis !== 'x') return;
   const canceled = event.type !== 'pointerup';
   const distance = Math.abs(drag.dx);
-  const deliberate = !canceled && (distance >= 68 || distance >= 30 && distance / Math.max(1, performance.now() - drag.started) > .48);
+  const deliberate = !canceled && (distance >= 68 || (distance >= 30 && distance / Math.max(1, performance.now() - drag.started) > 0.48));
   if (drag.month) {
     if (deliberate) calendar.step(-Math.sign(drag.dx));
     return;
@@ -246,47 +365,62 @@ async function endGesture(event) {
   if (!lite && !reduceMotion.matches) previewSwipe(drag);
   const next = sibling(-Math.sign(drag.dx));
   if (deliberate && next && next !== active) {
-    await switchRoom(next, -drag.visual);
+    switchRoom(next, -drag.visual);
     return;
   }
-  if (!drag.visual || reduceMotion.matches) return;
-  busy = true;
-  const rollback = [transition(active.world, [offset(drag.visual), offset(0)], 280)];
-  if (drag.next) {
-    const offscreen = -Math.sign(drag.dx) * stage.clientWidth;
-    rollback.push(transition(drag.next.world, [offset(offscreen + drag.visual), offset(offscreen)], 280));
+  if (!drag.visual || reduceMotion.matches) {
+    active.world.style.transform = '';
+    clearPreview(drag);
+    return;
   }
-  await wait(rollback);
-  active.world.style.transform = '';
-  clearPreview(drag);
-  clean(rollback);
-  busy = false;
+  busy = true;
+  try {
+    const rollback = [transition(active.world, [offset(drag.visual), offset(0)], 260)];
+    if (drag.next) {
+      const offscreen = -Math.sign(drag.dx) * stage.clientWidth;
+      rollback.push(transition(drag.next.world, [offset(offscreen + drag.visual), offset(offscreen)], 260));
+    }
+    await wait(rollback);
+    active.world.style.transform = '';
+    clearPreview(drag);
+    clean(rollback);
+  } finally {
+    busy = false;
+  }
 }
+
 window.addEventListener('pointerup', endGesture);
 window.addEventListener('pointercancel', endGesture);
 stage.addEventListener('lostpointercapture', event => {
-  if (event.target === stage) endGesture(event);
+  if (event.target === stage) void endGesture(event);
 });
 
 const calendar = mountCalendar({ $, empty, escape, delivered: deliverSchedule });
 
 function showNextSchedule(now = new Date()) {
   const upcoming = privacy ? '' : calendar.next(now);
-  if ($('#next-calendar').hidden !== !upcoming) $('#next-calendar').hidden = !upcoming;
+  const el = $('#next-calendar');
+  if (el && el.hidden !== !upcoming) el.hidden = !upcoming;
   text('#next-calendar', upcoming);
 }
 
 async function deliverSchedule(event) {
   if (privacy) return;
-  const message = '新安排已经送到日历了。';
-  $('#announcement').textContent = message;
+  const message = `新安排已同步：${event.start_time || ''} ${event.title || ''}`.trim();
   if (busy || gesture || document.hidden) return;
   react('read', message);
   const date = document.querySelector(`.world[data-room="calendar"] [data-date="${CSS.escape(event.date)}"]`);
-  if (active.id === 'calendar') date?.animate([{ boxShadow: 'inset 0 0 0 2px var(--accent)' }, { boxShadow: 'inset 0 0 0 0 transparent' }], { duration: 750 });
+  if (active.id === 'calendar') {
+    date?.animate([{ boxShadow: 'inset 0 0 0 2px var(--accent)' }, { boxShadow: 'inset 0 0 0 0 transparent' }], { duration: 750 });
+  }
 }
 
-async function refreshCalendar() {
+async function refreshCalendar(manual = false) {
+  clearTimeout(calendarTimer);
+  if (!manual && active.id !== 'calendar' && active.id !== 'now') {
+    calendarTimer = setTimeout(() => void refreshCalendar(false), 12000);
+    return false;
+  }
   try {
     const response = await fetch('/api/timeline', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
     if (!response.ok) throw new Error('Calendar unavailable');
@@ -294,10 +428,14 @@ async function refreshCalendar() {
     if (!Array.isArray(data.events)) throw new Error('Invalid calendar response');
     calendar.sync(data);
     showNextSchedule();
-  } catch (_) {
+    if (manual) hud.showToast('桌面日历已同步', { tone: 'info' });
+    return true;
+  } catch {
     calendar.disconnected();
+    if (manual) hud.showToast('暂未连接到设备日历服务，请检查连接指引', { tone: 'warn' });
+    return false;
   } finally {
-    setTimeout(refreshCalendar, 3000);
+    calendarTimer = setTimeout(() => void refreshCalendar(false), active.id === 'calendar' ? 5000 : 12000);
   }
 }
 
@@ -307,151 +445,210 @@ function send(payload) {
   return true;
 }
 
-function command(name, extra = {}) {
+function notifyOffline(actionName = '此操作') {
+  const msg = `设备服务未连接，无法执行${actionName}`;
+  if (active.id === 'now') pilot.react('think', msg, 2400);
+  else hud.showToast(msg, { tone: 'warn' });
+}
+
+function command(name, extra = {}, label = '设备控制') {
   if (demo && name === 'toggle_privacy') {
-    renderState({...snapshot, privacy_shield:!privacy});
+    renderState({ ...snapshot, privacy_shield: !privacy });
     updateConnection('offline', '演示模式');
     return true;
   }
   if (send({ type: 'ui_command', command: name, ...extra })) return true;
-  react('think', '设备连接已断开。');
+  notifyOffline(label);
   return false;
 }
 
-const validCommands = new Set(['capture_now', 'turntable_left', 'turntable_center', 'turntable_right', 'turntable_nod', 'turntable_privacy']);
+const validCommands = new Set([
+  'capture_now',
+  'turntable_left',
+  'turntable_center',
+  'turntable_right',
+  'turntable_nod',
+  'turntable_privacy',
+]);
+
 function setGazing(enabled) {
   stage.classList.toggle('gazing', enabled);
-  $('.gaze-toggle').setAttribute('aria-pressed',String(enabled));
+  $('.gaze-toggle')?.setAttribute('aria-pressed', String(enabled));
   const home = rooms[0].world;
-  for (const el of $$('.panel, .dock', home)) el.inert = enabled;
+  for (const el of $$('.panel', home)) el.inert = enabled;
+  sharedDock.inert = enabled;
 }
 
-let gestureHudTimer;
-let volumeHudTimer;
 let volumeDragTimer;
-
-function showGestureHud(label) {
-  const hud = $('#gesture-hud');
-  if (!hud || !label) return;
-  hud.textContent = label;
-  hud.hidden = false;
-  clearTimeout(gestureHudTimer);
-  gestureHudTimer = setTimeout(() => { hud.hidden = true; }, 2200);
-}
-
 function volumePct(value) {
   return Math.max(0, Math.min(100, Math.round(((Number(value) - 135) / (191 - 135)) * 100)));
 }
 
-function showVolumeHud(value) {
-  const hud = $('#volume-hud');
-  if (!hud) return;
-  const pct = volumePct(value);
-  $('#volume-hud-fill').style.width = `${pct}%`;
-  $('#volume-hud-val').textContent = `${pct}%`;
-  hud.hidden = false;
-  clearTimeout(volumeHudTimer);
-  volumeHudTimer = setTimeout(() => { hud.hidden = true; }, 1900);
-}
-
 const actionHandlers = {
-  'replay': () => {palette(false);pilot.replay();},
-  'palette': () => palette($('#paint-box').hidden),
+  'replay': () => { palette(false); pilot.replay(); },
+  'palette': () => palette($('#paint-box')?.hidden),
   'controls': () => projection.toggle(),
   'fit': () => projection.fit(),
   'journal': () => { projection.journal(snapshot); renderRoom(snapshot); },
   'gaze': () => setGazing(!stage.classList.contains('gazing')),
   'open-calendar': () => switchRoom(rooms[1]),
+  'open-pairing-help': () => openPairingHelp(),
+  'close-pairing-help': () => closePairingHelp(),
+  'dismiss-proactive': () => {
+    latestProactiveNotice = null;
+    renderProactiveCard();
+  },
+  'retry-connect': () => {
+    closePairingHelp();
+    hud.showToast('正在重新连接设备服务…', { tone: 'info' });
+    connect(true);
+    void refreshCalendar(false);
+    void playground.refresh();
+  },
+  'sync-calendar': () => { void refreshCalendar(true); },
   'today': () => calendar.today(),
   'prev-month': () => calendar.step(-1),
   'next-month': () => calendar.step(1),
   'pet': () => {
     const sleeping = privacy || snapshot?.character?.state === 'SLEEPING';
     send({ type: 'ui_touch_event', action: sleeping ? 'wake' : 'pet' });
-    react(sleeping ? 'happy' : 'happy', sleeping ? '醒来啦，我一直在你桌边。' : '我在，今天也一起加油！');
+    react('happy', sleeping ? '醒来啦，我一直在你桌边。' : '我在，今天也一起加油！');
   },
   'voice-talk': () => {
     const vstate = snapshot?.voice?.state || '';
     if (vstate === 'SPEAKING') {
-      send({ type: 'voice_control', action: 'stop', source: 'touch' });
-      react('idle', '好，先停下来啦。');
-    } else {
-      send({ type: 'voice_control', action: 'wake', source: 'touch' });
+      if (send({ type: 'voice_control', action: 'stop', source: 'touch' })) {
+        react('idle', '好，先停下来啦。');
+      } else {
+        notifyOffline('停止播报');
+      }
+      return;
+    }
+    if (send({ type: 'voice_control', action: 'wake', source: 'touch' })) {
       react('happy', '请讲，我在听～');
+    } else {
+      react('think', '语音服务未连接，请先确认设备在线。', 2600, 'warn');
     }
   },
   'voice-mute': () => {
     const muted = Boolean(snapshot?.voice?.muted);
-    send({ type: 'voice_control', action: 'mute', muted: !muted });
-    showGestureHud(!muted ? '麦克风已静音' : '麦克风已恢复监听');
+    if (send({ type: 'voice_control', action: 'mute', muted: !muted })) {
+      hud.showToast(!muted ? '已请求静音麦克风' : '已请求恢复麦克风监听', { tone: 'info' });
+    } else {
+      notifyOffline('静音切换');
+    }
   },
   'voice-test': () => {
-    send({ type: 'voice_control', action: 'say', text: '你好呀，我是你的桌面伙伴小星，现在声音和状态一切正常！', emotion: 'HAPPY', source: 'touch_test' });
-    showGestureHud('正在播放语音试音…');
+    if (send({ type: 'voice_control', action: 'say', text: '你好呀，我是你的桌面伙伴小星，现在声音和状态一切正常！', emotion: 'HAPPY', source: 'touch_test' })) {
+      hud.showToast('正在播放语音试音…', { tone: 'info' });
+    } else {
+      notifyOffline('语音试音');
+    }
   },
   'privacy': () => {
     const isSleep = privacy || snapshot?.character?.state === 'SLEEPING';
-    send({ type: 'character_state', state: isSleep ? 'IDLE' : 'SLEEPING', line: isSleep ? '我回来啦！' : '我先眯一会儿。' });
-    if (command('toggle_privacy') && !demo) react(isSleep ? 'happy' : 'sleep', isSleep ? '恢复陪伴模式。' : '进入休眠与隐私保护。');
+    if (demo) {
+      command('toggle_privacy', {}, '休眠切换');
+      return;
+    }
+    if (!send({ type: 'character_state', state: isSleep ? 'IDLE' : 'SLEEPING', line: isSleep ? '我回来啦！' : '我先眯一会儿。' })) {
+      notifyOffline('休眠切换');
+      return;
+    }
+    if (command('toggle_privacy', {}, '休眠切换')) {
+      react(isSleep ? 'happy' : 'sleep', isSleep ? '恢复陪伴模式。' : '进入休眠与隐私保护。');
+    }
   },
 };
 
-stage.addEventListener('click', event => {
-  if (busy || event.detail && performance.now() < ignoreClickUntil) { event.preventDefault(); return; }
-  if (stage.classList.contains('arriving')) {pilot.skip(); return;}
-  if (stage.classList.contains('gazing')) {
+function handleActionClick(event) {
+  const modal = $('#pairing-modal');
+  if (modal && !modal.hidden && !event.target.closest('.pairing-modal-card')) {
+    closePairingHelp();
+    return;
+  }
+  if (busy || (event.detail && performance.now() < ignoreClickUntil)) {
+    event.preventDefault();
+    return;
+  }
+  if (stage.classList.contains('arriving')) {
+    pilot.skip();
+  }
+  if (stage.classList.contains('gazing') && !event.target.closest('.gaze-toggle')) {
     setGazing(false);
     return;
   }
   if (!event.target.closest('.paint-toggle,.cast')) palette(false);
   const btn = event.target.closest('button');
-  if (!btn) return;
+  if (!btn || btn.disabled) return;
 
   const { action, nav, date, command: cmd, decision, paint: color, profile, charDemo } = btn.dataset;
   if (btn.dataset.filter) {
-    taskFilter=btn.dataset.filter;
-    for (const control of $$('[data-filter]')) control.setAttribute('aria-pressed',String(control===btn));
+    taskFilter = btn.dataset.filter;
+    for (const control of $$('[data-filter]')) control.setAttribute('aria-pressed', String(control === btn));
     renderRoom(snapshot);
-    $('#task-list').scrollTop=0;
+    const tl = $('#task-list');
+    if (tl) tl.scrollTop = 0;
   }
-  if (nav) switchRoom(rooms.find(room => room.id === nav));
+  if (nav) {
+    switchRoom(rooms.find(room => room.id === nav));
+    return;
+  }
   if (date) calendar.select(date);
   if (color !== undefined) paint(color);
   if (profile) {
-    send({ type: 'voice_control', action: 'profile', profile });
-    showGestureHud(`已切换声线：${btn.textContent}`);
+    if (send({ type: 'voice_control', action: 'profile', profile })) {
+      hud.showToast(`已请求切换声线：${btn.textContent}`, { tone: 'info' });
+    } else {
+      notifyOffline('切换声线');
+    }
   }
   if (charDemo) {
-    send({ type: 'character_state', state: charDemo, hold_s: charDemo === 'SLEEPING' || charDemo === 'IDLE' ? null : 4.5 });
-    showGestureHud(`角色状态 · ${btn.textContent}`);
+    if (send({ type: 'character_state', state: charDemo, hold_s: charDemo === 'SLEEPING' || charDemo === 'IDLE' ? null : 4.5 })) {
+      hud.showToast(`已切换表情：${btn.textContent}`, { tone: 'info' });
+    } else {
+      notifyOffline('切换表情');
+    }
   }
   if (action) actionHandlers[action]?.();
   if (validCommands.has(cmd)) {
-    if (cmd === 'capture_now' && privacy) react('sleep', '请先退出隐私模式。');
-    else if (command(cmd) && cmd === 'capture_now') react('work', '已请求提取屏幕日程。');
+    if (cmd === 'capture_now' && privacy) react('sleep', '请先退出休眠保护。');
+    else if (command(cmd, {}, '云台控制') && cmd === 'capture_now') react('work', '已请求提取屏幕日程。');
   }
   if (decision && !btn.hidden && !btn.disabled) {
     if (snapshot.approval_id && send({ type: 'ui_decision', decision, approval_id: snapshot.approval_id })) {
       for (const control of $$('[data-decision]')) control.disabled = true;
-    } else react('think', '设备连接已断开，操作未发送。');
+    } else {
+      notifyOffline('审批操作');
+    }
   }
-});
+}
+
+document.addEventListener('click', handleActionClick);
 
 stage.addEventListener('input', event => {
   if (event.target?.id === 'volume-slider') {
     const val = Number(event.target.value);
-    text('#volume-value', `${volumePct(val)}%`);
-    showVolumeHud(val);
+    const pct = volumePct(val);
+    text('#volume-value', `${pct}%`);
+    hud.showVolume(pct);
     clearTimeout(volumeDragTimer);
     volumeDragTimer = setTimeout(() => {
-      send({ type: 'voice_control', action: 'volume', value: val, persist: true });
-    }, 120);
+      if (!send({ type: 'voice_control', action: 'volume', value: val, persist: true })) {
+        hud.showToast('设备未连接，音量调整尚未同步', { tone: 'warn' });
+      }
+    }, 150);
   }
 });
 
-stage.addEventListener('keydown', event => {
-
-  if (event.key === 'Escape') { setGazing(false); palette(false); pilot.skip(); if(active.id==='memory') projection.open(true,snapshot); }
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    closePairingHelp();
+    setGazing(false);
+    palette(false);
+    pilot.skip();
+    if (active.id === 'memory') projection.open(true, snapshot);
+  }
   if (event.target.closest('[data-date]')) calendar.key(event);
   if (!event.target.closest('[data-month-gesture]') && (event.key === 'PageUp' || event.key === 'PageDown')) {
     event.preventDefault();
@@ -459,11 +656,11 @@ stage.addEventListener('keydown', event => {
   }
 });
 
-let taskFilter='all';
-let connection='';
+let taskFilter = 'all';
+let connection = '';
 function updateConnection(tone, label) {
-  if (connection===tone+label) return;
-  connection=tone+label;
+  if (connection === tone + label) return;
+  connection = tone + label;
   for (const status of $$('.status')) {
     status.dataset.tone = tone;
     if (status.lastElementChild.textContent !== label) status.lastElementChild.textContent = label;
@@ -474,17 +671,34 @@ function renderState(data) {
   const previous = snapshot;
   snapshot = data;
   pcOnline = Boolean(data.connected_pc);
+  runtimeBus.setPcOnline(pcOnline);
+
   const previousPrivacy = privacy;
   privacy = Boolean(data.privacy_shield);
   if (privacy !== previousPrivacy) {
     pilot.privacy(privacy);
     calendar.privacy(privacy);
-    text('#privacy-label', privacy ? '恢复观看' : '隐私模式');
+    text('#privacy-label', privacy ? '恢复陪伴' : '休眠');
     showNextSchedule();
   }
-  if (data.kill_latched) updateConnection('stop', '急停已触发');
-  else if (privacy) updateConnection('privacy', '隐私保护');
-  else updateConnection('online', pcOnline ? '电脑已连接' : '设备在线');
+
+  const wsOpen = socket?.readyState === WebSocket.OPEN;
+  if (data.kill_latched) updateConnection('stop', '急停保护');
+  else if (privacy) updateConnection('privacy', '隐私休眠');
+  else if (wsOpen) updateConnection('online', pcOnline ? '电脑已连接' : '设备在线');
+  else if (!demo) updateConnection('offline', '设备未连接');
+
+  // Detect 6-digit pairing code broadcast in status_banner
+  const banner = String(data.status_banner || '');
+  const codeMatch = banner.match(/安全配对码[：:]\s*(\d{3}\s?\d{3})/);
+  if (codeMatch && codeMatch[1] !== latestPairingCode) {
+    latestPairingCode = codeMatch[1];
+    openPairingHelp(latestPairingCode);
+  } else if (banner.includes('安全配对已完成')) {
+    latestPairingCode = null;
+    closePairingHelp();
+    hud.showToast('桌面端安全配对已完成', { tone: 'info' });
+  }
 
   const waiting = Boolean(data.approval_id && !data.kill_latched && !privacy);
   for (const button of $$('[data-decision]')) {
@@ -492,28 +706,50 @@ function renderState(data) {
     button.hidden = !waiting;
     if (firstOffer || button.hidden || previous.approval_id !== data.approval_id) button.disabled = !waiting;
   }
-  $('[data-action="open-calendar"]').hidden = Boolean(waiting);
+  const guideBtn = $('#btn-connect-guide');
+  if (guideBtn) guideBtn.hidden = Boolean(waiting);
   if (waiting || data.kill_latched) {
     palette(false);
     if (stage.classList.contains('arriving')) pilot.skip();
     if (stage.classList.contains('gazing')) setGazing(false);
   }
-  $('.paint-toggle').disabled = $('.gaze-toggle').disabled = Boolean(waiting || data.kill_latched);
-  if (data.kill_latched && !previous.kill_latched || waiting && previous.status_banner !== data.status_banner) {
+  const paintToggle = $('.paint-toggle');
+  const gazeToggle = $('.gaze-toggle');
+  if (paintToggle) paintToggle.disabled = Boolean(waiting || data.kill_latched);
+  if (gazeToggle) gazeToggle.disabled = Boolean(waiting || data.kill_latched);
+  if ((data.kill_latched && !previous.kill_latched) || (waiting && previous.status_banner !== data.status_banner)) {
     switchRoom(rooms[0]);
   }
+
   const showProposal = Boolean(data.action_type && data.action_type !== 'standby' && !privacy);
   stage.classList.toggle('proposal', showProposal);
-  text('#window-name', privacy ? '预览已隐藏' : data.window_title || '我的桌面');
-  text('#proposal-title', privacy ? '我先休息一会儿' : showProposal && data.proposal_title ? data.proposal_title : (Number($('#stage').dataset.hour) >= 18 ? '晚上好，搭档。' : '今天也一起工作吧'));
-  text('#proposal-summary', privacy ? '桌面预览已隐藏。需要时可以恢复。' : showProposal && data.proposal_summary ? data.proposal_summary : '轻触搭档打个招呼，挥手可切换页面或调节音量。');
+  text('#window-name', privacy ? '预览已隐藏' : data.window_title || (pcOnline ? '我的桌面' : '等待连接电脑'));
+  text(
+    '#proposal-title',
+    privacy
+      ? '我先休息一会儿'
+      : showProposal && data.proposal_title
+        ? data.proposal_title
+        : Number(stage.dataset.hour) >= 18
+          ? '晚上好，搭档。'
+          : '今天也一起工作吧',
+  );
+  text(
+    '#proposal-summary',
+    privacy
+      ? '桌面预览已隐藏，需要时点下方恢复。'
+      : showProposal && data.proposal_summary
+        ? data.proposal_summary
+        : wsOpen
+          ? '轻触搭档打个招呼，或点下方开口说话。'
+          : '当前未连上设备服务，点「连接指引」查看如何与电脑配对。',
+  );
 
-  // Sync unified 8-state living character, voice captions & gesture gaze
   const ch = data.character || {};
   const v = data.voice || ch.voice || {};
   const g = data.gesture || ch.gesture || {};
   const cState = privacy ? 'SLEEPING' : (ch.state || 'IDLE');
-  const cLabel = privacy ? '隐私休眠' : (ch.label || '待机陪伴');
+  const cLabel = privacy ? '隐私休眠' : (ch.label || formatCharStateLabel(cState));
   const pill = $('#char-state-pill');
   if (pill) {
     pill.dataset.state = cState;
@@ -524,9 +760,14 @@ function renderState(data) {
 
   const talkBtn = $('#btn-voice-talk');
   if (talkBtn) {
-    const labelNode = [...talkBtn.childNodes].find(n => n.nodeType === Node.TEXT_NODE);
-    const nextLabel = v.state === 'SPEAKING' ? '停止播报' : v.state === 'LISTENING' && cState === 'LISTENING' ? '正在倾听…' : '开口说话';
-    if (labelNode) labelNode.textContent = nextLabel;
+    const labelNode = $('.btn-text', talkBtn);
+    const isListening = v.state === 'LISTENING' && cState === 'LISTENING';
+    const isSpeaking = v.state === 'SPEAKING';
+    talkBtn.classList.toggle('is-listening', isListening);
+    talkBtn.classList.toggle('is-speaking', isSpeaking);
+    if (labelNode) {
+      labelNode.textContent = isSpeaking ? '停止播报' : isListening ? '正在倾听…' : '开口说话';
+    }
   }
 
   const dlg = $('#voice-dialog');
@@ -545,6 +786,7 @@ function renderState(data) {
     }
   }
 
+  renderProactiveCard();
   renderRoom(data);
 
   if (typeof data.skit_nonce === 'number' && data.skit_nonce !== lastSkitNonce) {
@@ -553,35 +795,75 @@ function renderState(data) {
   }
 }
 
-const taskLabels = { done:'已完成',completed:'已完成',running:'执行中',queued:'排队中',failed:'失败',error:'失败',canceled:'已取消',cancelled:'已取消' };
+const taskLabels = {
+  done: '已完成',
+  completed: '已完成',
+  running: '进行中',
+  queued: '排队中',
+  failed: '异常',
+  error: '异常',
+  canceled: '已取消',
+  cancelled: '已取消',
+};
+
 function renderRoom(data) {
-  if (active.id==='inbox') {
+  const wsOpen = socket?.readyState === WebSocket.OPEN;
+  if (active.id === 'inbox') {
     const tasks = !privacy && Array.isArray(data.taskboard) ? data.taskboard : [];
     const list = tasks.filter(task => {
-      const status=String(task.status).toLowerCase();
-      const group = ['done','completed'].includes(status) ? 'done' :
-        ['failed','error','cancelled','canceled'].includes(status) ? 'failed' : 'active';
-      return taskFilter==='all' || taskFilter===group;
+      const status = String(task.status).toLowerCase();
+      const group = ['done', 'completed'].includes(status)
+        ? 'done'
+        : ['failed', 'error', 'cancelled', 'canceled'].includes(status)
+          ? 'failed'
+          : 'active';
+      return taskFilter === 'all' || taskFilter === group;
     });
     text('#task-count', privacy ? '' : `${list.length} 项任务`);
-    replace('#task-list',list.length ? list.map(task => `<article class="list-item"><span class="label">${taskLabels[String(task.status).toLowerCase()] || '待处理'}</span><strong>${escape(task.title || task.id || '后台任务')}</strong></article>`).join('') : empty('inbox',privacy?'隐私模式已开启':taskFilter==='all'?'收件箱是空的':'暂无此类任务'));
-  } else if (active.id==='memory') {
+    const emptyMarkup = privacy
+      ? empty('inbox', '隐私休眠已开启', '回到「此刻」唤醒后即可查看任务')
+      : !wsOpen && !demo
+        ? `<div class="empty">${empty('inbox', '尚未连接到设备服务', '连接电脑并配对后，来自电脑和语音助手的任务会同步到这里').replace(/^<div class="empty">|<\/div>$/g, '')}<button type="button" class="button compact" data-action="open-pairing-help">查看连接指引</button></div>`
+        : empty('inbox', taskFilter === 'all' ? '收件箱是空的' : '暂无此类任务');
+    replace(
+      '#task-list',
+      list.length
+        ? list
+            .map(
+              task =>
+                `<article class="list-item"><span class="label">${taskLabels[String(task.status).toLowerCase()] || '待处理'}</span><strong>${escape(task.title || task.id || '后台任务')}</strong></article>`,
+            )
+            .join('')
+        : emptyMarkup,
+    );
+  } else if (active.id === 'memory') {
     projection.update(data);
-    if ($('#journal').hidden) return;
+    if ($('#journal')?.hidden) return;
     const memories = !privacy && Array.isArray(data.memory_journal) ? data.memory_journal : [];
-    text('#memory-count',`${memories.length} 条记录`);
-    replace('#memory-list',memories.length ? memories.map(item => `<article class="list-item"><span class="label">${escape(item.time)}</span><div><strong>${escape(item.text)}</strong><div class="label">${escape(item.agent || '记忆')}</div></div></article>`).join('') : empty('book','暂无记录'));
-  } else if (active.id==='hw') {
+    text('#memory-count', `${memories.length} 条记录`);
+    replace(
+      '#memory-list',
+      memories.length
+        ? memories
+            .map(
+              item =>
+                `<article class="list-item"><span class="label">${escape(item.time)}</span><div><strong>${escape(item.text)}</strong><div class="label">${escape(item.agent || '记忆')}</div></div></article>`,
+            )
+            .join('')
+        : empty('book', '暂无记忆记录', wsOpen || demo ? '对话或日程沉淀后的记忆会显示在这里' : '连接设备后自动同步近期记忆'),
+    );
+  } else if (active.id === 'hw') {
     const telemetry = data.edge_ai || {};
     const ch = data.character || {};
     const v = data.voice || ch.voice || {};
     const g = data.gesture || ch.gesture || {};
-    text('#metric-bpu', `语音:${v.online ? '在线' : '启动中'} · 手势:${g.online ? '在线' : '待机'}`);
-    text('#metric-llm', telemetry.local_llm_ready ? 'Qwen2.5 端侧在线' : '本地模型待机');
-    text('#metric-pose', `${ch.label || '待机陪伴'}${g.last_label ? ' · ' + g.last_label : ''}`);
-    const temp = typeof data.soc_temp_c === 'number' ? `${data.soc_temp_c.toFixed(1)} °C` : '温度未知';
-    text('#metric-temp', `${temp} · ${data.turntable_angle ?? '–'}°`);
-    text('#hw-state-badge', ch.state || 'IDLE');
+    const currentState = ch.state || 'IDLE';
+    text('#metric-bpu', wsOpen ? `语音：${v.online ? '在线' : '待机'} · 手势：${g.online ? '在线' : '待机'}` : '等待设备连接');
+    text('#metric-llm', wsOpen ? (telemetry.local_llm_ready ? '本地模型在线' : '本地模型待机') : '服务离线');
+    text('#metric-pose', `${ch.label || formatCharStateLabel(currentState)}${g.last_label ? ' · ' + g.last_label : ''}`);
+    const temp = typeof data.soc_temp_c === 'number' ? `${data.soc_temp_c.toFixed(1)} °C` : '--';
+    text('#metric-temp', wsOpen ? `${temp} · ${data.turntable_angle ?? '--'}°` : '--');
+    text('#hw-state-badge', wsOpen ? formatCharStateLabel(currentState) : '未连接');
 
     const slider = $('#volume-slider');
     if (slider && typeof v.volume === 'number' && document.activeElement !== slider) {
@@ -594,23 +876,34 @@ function renderRoom(data) {
       muteBtn.textContent = v.muted ? '已静音' : '静音';
     }
     for (const btn of $$('[data-profile]')) {
-      btn.setAttribute('aria-pressed', String(btn.dataset.profile === v.profile));
+      btn.setAttribute('aria-pressed', String(wsOpen && btn.dataset.profile === v.profile));
     }
     for (const btn of $$('[data-char-demo]')) {
-      btn.setAttribute('aria-pressed', String(btn.dataset.charDemo === (ch.state || 'IDLE')));
+      btn.setAttribute('aria-pressed', String(wsOpen && btn.dataset.charDemo === currentState));
     }
   }
 }
 
-function connect() {
+function connect(force = false) {
+  clearTimeout(reconnectTimer);
+  if (force && socket) {
+    try { socket.close(); } catch { /* ignore */ }
+  }
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
   socket = new WebSocket(`${scheme}://${location.hostname || '127.0.0.1'}:8765`);
+  socket.addEventListener('open', () => {
+    runtimeBus.setWsConnected(true);
+    updateConnection('online', pcOnline ? '电脑已连接' : '设备在线');
+    renderRoom(snapshot);
+  });
   socket.addEventListener('message', event => {
     let data;
-    try { data = JSON.parse(event.data); } catch (_) { return; }
-    if (data?.type === 'ui_state') renderState(data);
-    else if (data?.type === 'decision' && data.decision === 'reject') react('think', '这项提议已拒绝。');
-    else if (data?.type === 'ui_navigate') {
+    try { data = JSON.parse(event.data); } catch { return; }
+    if (data?.type === 'ui_state') {
+      renderState(data);
+    } else if (data?.type === 'decision' && data.decision === 'reject') {
+      react('think', '这项提议已拒绝。');
+    } else if (data?.type === 'ui_navigate') {
       if (data.room) {
         const target = rooms.find(r => r.id === data.room);
         if (target) switchRoom(target);
@@ -623,21 +916,40 @@ function connect() {
     } else if (data?.type === 'gaze_target') {
       pilot.setGaze(data.x, data.y, true);
     } else if (data?.type === 'gesture_hud') {
-      showGestureHud(data.label);
+      hud.showToast(data.label, { tone: 'info' });
     } else if (data?.type === 'volume_hud') {
-      showVolumeHud(data.volume);
+      hud.showVolume(volumePct(data.volume));
+    } else if (data?.type === 'agent_event') {
+      playground.onEvent(data.event);
+    } else if (data?.type === 'proactive_report' && data.reply) {
+      const cleanReply = String(data.reply).replace(/\*\*([^*]+)\*\*/g, '$1').trim();
+      latestProactiveNotice = {
+        title: String(data.reason || '').startsWith('wakeup:') ? '定时提醒' : '伙伴主动汇报',
+        body: cleanReply,
+      };
+      renderProactiveCard();
+      react('happy', cleanReply.slice(0, 80), 3600);
     } else if (data?.type === 'character_line' && data.line) {
-      const poseMap = { HAPPY: 'happy', SURPRISED: 'happy', SLEEPING: 'sleep', THINKING: 'think', LISTENING: 'read', SPEAKING: 'happy' };
+      const poseMap = {
+        HAPPY: 'happy',
+        SURPRISED: 'happy',
+        SLEEPING: 'sleep',
+        THINKING: 'think',
+        LISTENING: 'read',
+        SPEAKING: 'happy',
+      };
       react(poseMap[data.state] || 'idle', data.line, 2800);
     }
   });
   socket.addEventListener('close', () => {
     pcOnline = false;
-    renderState({privacy_shield:privacy});
+    runtimeBus.setWsConnected(false);
+    runtimeBus.setPcOnline(false);
+    renderState({ privacy_shield: privacy });
     lastSkitNonce = null;
     updateConnection('offline', '设备未连接');
     for (const button of $$('[data-decision]')) button.disabled = true;
-    setTimeout(connect, 1800);
+    reconnectTimer = setTimeout(() => connect(false), 2400);
   });
 }
 
@@ -652,27 +964,50 @@ function clock() {
   showNextSchedule(now);
 }
 
-expose(active,true);
-try { paint(localStorage.getItem('aura-paint'),false); } catch { paint('0',false); }
-pilot.replay();
+expose(active, true);
+syncDockSelection(active.id);
+try { paint(localStorage.getItem('aura-paint'), false); } catch { paint('0', false); }
+if (active.id === 'now') pilot.replay();
+else pilot.room(active.id);
 calendar.render();
-if (!demo) void refreshCalendar();
+if (!demo) void refreshCalendar(false);
 replace('#task-list', empty('inbox', '等待任务同步'));
 replace('#memory-list', empty('book', '等待记忆同步'));
-replace('#preview-hint', `${icon('screen')}<strong>等待桌面画面</strong>`);
+replace('#preview-hint', `${icon('screen')}<strong>等待电脑连接</strong><span>连接电脑并配对后，这里会实时显示桌面画面</span><button type="button" class="button compact" data-action="open-pairing-help">查看连接指引</button>`);
 clock();
 setInterval(clock, 12000);
+
 if (demo) {
   const now = new Date();
-  const events = [[0,'10:00','月度计划'],[0,'15:30','传感器联调'],[0,'20:00','交互设计评审'],[2,'14:00','团队周会'],[4,'10:30','原型评审'],[6,'09:30','版本发布']].map(([offset,start_time,title],id) => {
-    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate()+offset);
-    const date = [d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('-');
-    return {id,date,start_time,title};
+  const events = [
+    [0, '10:00', '月度计划'],
+    [0, '15:30', '传感器联调'],
+    [0, '20:00', '交互设计评审'],
+    [2, '14:00', '团队周会'],
+    [4, '10:30', '原型评审'],
+    [6, '09:30', '版本发布'],
+  ].map(([offsetDays, start_time, title], id) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays);
+    const date = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+    return { id, date, start_time, title };
   });
-  calendar.sync({events, demo:true, last_synced:now.toISOString(),online:false});
-  renderState({type:'ui_state', action_type:'standby',window_title:'个人时间日历',
-    taskboard:[{title:'整理设计评审记录',status:'running'},{title:'生成本周日程摘要',status:'queued'},{title:'同步会议笔记',status:'done'}],
-    memory_journal:[{time:'15:30',text:'完成传感器联调，整理测试结果。',agent:'鲸鱼娘'},{time:'10:00',text:'把交互设计评审加入了今天的日历。',agent:'白龙娘'}]});
-  updateConnection('offline','演示模式');
+  calendar.sync({ events, demo: true, last_synced: now.toISOString(), online: false });
+  renderState({
+    type: 'ui_state',
+    action_type: 'standby',
+    window_title: '个人时间日历',
+    taskboard: [
+      { title: '整理设计评审记录', status: 'running' },
+      { title: '生成本周日程摘要', status: 'queued' },
+      { title: '同步会议笔记', status: 'done' },
+    ],
+    memory_journal: [
+      { time: '15:30', text: '完成传感器联调，整理测试结果。', agent: '鲸鱼娘' },
+      { time: '10:00', text: '把交互设计评审加入了今天的日历。', agent: '白龙娘' },
+    ],
+  });
+  updateConnection('offline', '演示模式');
   showNextSchedule();
-} else connect();
+} else {
+  connect(false);
+}
