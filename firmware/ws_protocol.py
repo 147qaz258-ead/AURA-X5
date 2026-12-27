@@ -12,9 +12,11 @@ from PIL import Image
 if __package__:
     from .agent_core import ActionProposal
     from .hub_actions import VOICE_ROUTE_MAP, apply_voice_response
+    from .kiosk_state import mark_pc_seen, reset_kiosk_to_standby
 else:
     from agent_core import ActionProposal
     from hub_actions import VOICE_ROUTE_MAP, apply_voice_response
+    from kiosk_state import mark_pc_seen, reset_kiosk_to_standby
 
 
 async def handle_ws_message(
@@ -48,7 +50,7 @@ async def handle_ws_message(
     mtype = data.get("type")
 
     if mtype == "host_heartbeat":
-        state_dict["connected_pc"] = True
+        mark_pc_seen(state_dict)
         state_dict["window_title"] = data.get("window_title", state_dict["window_title"])
         state_dict["privacy_shield"] = bool(data.get("privacy_shield", state_dict["privacy_shield"]))
         if data.get("preview_b64") and not state_dict["privacy_shield"]:
@@ -96,7 +98,7 @@ async def handle_ws_message(
         edge["last_ocr_ms"] = obs.ocr_ms
         edge["last_ocr_preview"] = obs.summary[:60]
         state_dict["edge_ai"] = edge
-        state_dict["connected_pc"] = True
+        mark_pc_seen(state_dict)
         state_dict["proposal_title"] = data.get("title", "Proactive Suggestion")
         incoming_summary = data.get("summary", "")
         if obs.ocr_lines and data.get("provider") in ("local_heuristic", "pc_host", None):
@@ -191,9 +193,8 @@ async def handle_ws_message(
         if state_dict["approval_id"] or data.get("proposal_id") != state_dict["proposal_id"]:
             return
         tag = "VERIFIED" if bool(data.get("post_action_verified")) else "EXECUTED"
-        state_dict["status_banner"] = f"{tag} · POST-CHECK"
-        state_dict["pet_mood"] = "happy"
-        append_history(state_dict["proposal_title"], tag)
+        append_history(state_dict["proposal_title"] or str(data.get("proposal_id")), tag)
+        reset_kiosk_to_standby(core, state_dict)
         await broadcast_state()
         return
 
@@ -257,5 +258,5 @@ async def handle_ws_message(
 
     if mtype == "reset_kill_latch" and local_kiosk(websocket):
         core.reset_kill_latch()
-        state_dict["status_banner"] = "STANDBY"
+        reset_kiosk_to_standby(core, state_dict, status_banner="STANDBY")
         await broadcast_state()

@@ -7,6 +7,11 @@ import secrets
 import time
 from typing import Any
 
+PC_OFFLINE_AFTER_S = 18.0
+PROPOSAL_SNOOZE_TTL_S = 25.0
+PROPOSAL_PENDING_EXEC_TTL_S = 20.0
+PROPOSAL_BLOCKED_TTL_S = 5.0
+
 
 def read_soc_temp_c() -> float | None:
     thermal_root = Path("/sys/class/thermal")
@@ -41,12 +46,14 @@ def build_initial_state(
         "proposal_summary": "我会默默记住你今天在忙的事情，顺手帮你整理报错、保存进度、汇总页面要点，并联动 DSH 替你分担后台任务。",
         "action_type": "standby",
         "action_label": "好的，就这么办",
+        "proposal_expires_at": 0.0,
+        "proposal_expire_reason": "",
         "scene": "idle",
         "memory_note": "",
         "pet_mood": "idle",
         "dispatch_to_dsh": False,
         "provider": "standby",
-        "window_title": "我的桌面",
+        "window_title": "",
         "diff_pct": 0.0,
         "evidence_frame_id": "idle",
         "status_banner": "STANDBY",
@@ -136,8 +143,8 @@ def is_same_origin_local_request(addr: str, host: str, origin: str, fetch_site: 
 
 
 def sanitize_state_for_client(state_dict: dict[str, Any], *, is_local_kiosk: bool) -> dict[str, Any]:
-    """Strip sensitive desktop previews, memory text, and approval tokens for non-kiosk or private clients."""
-    view = dict(state_dict)
+    """Strip internal fields plus sensitive desktop previews, memory text, and approval tokens."""
+    view = {k: v for k, v in state_dict.items() if not str(k).startswith("_")}
     privacy = bool(view.get("privacy_shield"))
     if privacy:
         view["preview_b64"] = None
@@ -153,6 +160,128 @@ def sanitize_state_for_client(state_dict: dict[str, Any], *, is_local_kiosk: boo
     return view
 
 
+def mark_pc_seen(state_dict: dict[str, Any], *, now: float | None = None) -> bool:
+    """Record authenticated PC activity and flip connected_pc=True. Returns True if state changed."""
+    now_m = time.monotonic() if now is None else float(now)
+    prev = bool(state_dict.get("connected_pc"))
+    state_dict["_pc_last_seen_mono"] = now_m
+    state_dict["connected_pc"] = True
+    return not prev
+
+
+def refresh_connected_pc(
+    state_dict: dict[str, Any],
+    *,
+    calendar: Any = None,
+    now: float | None = None,
+    offline_after_s: float = PC_OFFLINE_AFTER_S,
+) -> bool:
+    """Derive connected_pc from recent authenticated calendar/RPC/bridge activity.
+
+    Clears stale desktop preview and window title when transitioning online -> offline.
+    Returns True if connected_pc changed.
+    """
+    now_m = time.monotonic() if now is None else float(now)
+    cal_online = False
+    if calendar is not None:
+        cal_lock = getattr(calendar, "lock", None)
+        if cal_lock is not None:
+            with cal_lock:
+                cal_last = getattr(calendar, "last_seen", None)
+        else:
+            cal_last = getattr(calendar, "last_seen", None)
+        cal_online = isinstance(cal_last, (int, float)) and (now_m - float(cal_last)) < offline_after_s
+
+    last_seen = state_dict.get("_pc_last_seen_mono")
+    bridge_online = isinstance(last_seen, (int, float)) and (now_m - float(last_seen)) < offline_after_s
+    derived = bool(cal_online or bridge_online)
+    prev = bool(state_dict.get("connected_pc"))
+    state_dict["connected_pc"] = derived
+    if not derived:
+        if prev or state_dict.get("preview_b64") is not None:
+            state_dict["preview_b64"] = None
+        if prev:
+            state_dict["window_title"] = ""
+    return derived != prev
+
+
+def reset_kiosk_to_standby(
+    core: Any,
+    state_dict: dict[str, Any],
+    *,
+    status_banner: str | None = None,
+    clear_core: bool = True,
+) -> None:
+    """Deterministically reset kiosk proposal card state back to quiet standby."""
+    if clear_core and core is not None and core.current_proposal() is not None:
+        core.reject_current()
+    privacy = bool(state_dict.get("privacy_shield"))
+    kill_latched = bool(getattr(core, "kill_latched", False)) or bool(state_dict.get("kill_latched"))
+    if status_banner is None:
+        if kill_latched:
+            resolved_banner = "KILL SWITCH"
+        elif privacy:
+            resolved_banner = "PRIVACY SHIELD"
+        else:
+            resolved_banner = "STANDBY"
+    else:
+        resolved_banner = status_banner
+    state_dict.update(
+        approval_id=None,
+        proposal_id=None,
+        proposal_source=None,
+        proposal_title="",
+        proposal_summary="",
+        action_type="standby",
+        action_label="好的，就这么办",
+        provider="standby",
+        evidence_frame_id="idle",
+        voice_task=False,
+        proposal_expires_at=0.0,
+        proposal_expire_reason="",
+        status_banner=resolved_banner,
+    )
+    if not privacy:
+        state_dict["pet_mood"] = "idle"
+
+
+def set_card_expiry(
+    state_dict: dict[str, Any],
+    ttl_s: float,
+    *,
+    reason: str = "done",
+    now: float | None = None,
+) -> None:
+    base = time.time() if now is None else float(now)
+    state_dict["proposal_expires_at"] = round(base + max(0.5, float(ttl_s)), 2)
+    state_dict["proposal_expire_reason"] = reason
+
+
+def expire_kiosk_card(
+    core: Any,
+    state_dict: dict[str, Any],
+    *,
+    now: float | None = None,
+) -> bool:
+    """Auto-reset an expired pending/approved/blocked card back to quiet standby."""
+    expires_at = float(state_dict.get("proposal_expires_at") or 0.0)
+    if expires_at <= 0.0:
+        return False
+    if state_dict.get("action_type") in (None, "", "standby") and not state_dict.get("approval_id"):
+        state_dict["proposal_expires_at"] = 0.0
+        state_dict["proposal_expire_reason"] = ""
+        return False
+    current_ts = time.time() if now is None else float(now)
+    if current_ts < expires_at:
+        return False
+    reason = str(state_dict.get("proposal_expire_reason") or "done")
+    title = str(state_dict.get("proposal_title") or state_dict.get("proposal_id") or "提案")
+    if reason == "snooze":
+        append_history(state_dict, title, "SNOOZED")
+    reset_kiosk_to_standby(core, state_dict)
+    return True
+
+
 def display_proposal(
     core: Any,
     state_dict: dict[str, Any],
@@ -160,6 +289,7 @@ def display_proposal(
     *,
     voice_task: bool = False,
     proposal_source: str = "ws_card",
+    snooze_ttl_s: float = PROPOSAL_SNOOZE_TTL_S,
 ) -> None:
     core.replace_displayed(prop)
     state_dict["voice_task"] = voice_task
@@ -171,6 +301,7 @@ def display_proposal(
         proposal_summary=prop.summary,
         status_banner="PENDING APPROVAL",
     )
+    set_card_expiry(state_dict, snooze_ttl_s, reason="snooze")
 
 
 def decide_displayed(
@@ -185,7 +316,7 @@ def decide_displayed(
     """Consume the visible offer before any I/O. Never turn a blocked decision into approval."""
     current = core.current_proposal()
     if (
-        decision not in ("approve", "reject")
+        decision not in ("approve", "reject", "snooze")
         or not has_pending_proposal(core, state_dict)
         or approval_id != state_dict.get("approval_id")
         or current is None
@@ -198,38 +329,59 @@ def decide_displayed(
     actor = str(approved_by or "touch_7inch")
     core_actor = "gesture_local_confirm" if actor.startswith("gesture") else "hdmi_local_confirm"
 
+    if decision == "snooze":
+        append_history(state_dict, current.title, "SNOOZED")
+        reset_kiosk_to_standby(core, state_dict)
+        return {"type": "decision", "decision": "snooze", "proposal_id": current.proposal_id, "approved_by": actor}
+
     if source == "paired_proposal" and paired_proposals is not None:
         result = paired_proposals.decide_local(decision, current.proposal_id, approved_by=actor)
         if not result.get("ok"):
             if core.current_proposal() is current:
                 core.reject_current()
             state_dict["status_banner"] = f"BLOCKED ({result.get('error', 'unavailable')})"
+            set_card_expiry(state_dict, PROPOSAL_BLOCKED_TTL_S, reason="done")
             return None
+        proposal_status = str((result.get("proposal") or {}).get("status") or "")
         if decision == "reject":
-            if core.current_proposal() is current:
+            if state_dict.get("proposal_id") == current.proposal_id:
+                append_history(state_dict, current.title, "REJECTED")
+                reset_kiosk_to_standby(core, state_dict)
+            elif core.current_proposal() is current:
                 core.reject_current()
-            state_dict["status_banner"] = "REJECTED"
-            append_history(state_dict, current.title, "REJECTED")
         else:
             if core.current_proposal() is current:
                 core.approve_current(core_actor)
-            state_dict["status_banner"] = "APPROVED"
-            append_history(state_dict, current.title, "APPROVED")
+            if proposal_status in ("executed", "rejected", "failed"):
+                if state_dict.get("proposal_id") == current.proposal_id:
+                    append_history(state_dict, current.title, proposal_status.upper())
+                    reset_kiosk_to_standby(core, state_dict)
+            elif proposal_status == "running_on_board":
+                if state_dict.get("proposal_id") == current.proposal_id:
+                    state_dict["status_banner"] = "DSH RUNNING"
+                    set_card_expiry(state_dict, PROPOSAL_PENDING_EXEC_TTL_S, reason="done")
+            else:
+                if state_dict.get("proposal_id") == current.proposal_id:
+                    state_dict["status_banner"] = "APPROVED"
+                    set_card_expiry(state_dict, PROPOSAL_PENDING_EXEC_TTL_S, reason="done")
+                append_history(state_dict, current.title, "APPROVED")
         return {"type": "decision", "decision": decision, "proposal_id": current.proposal_id, "approved_by": actor}
 
     if decision == "reject":
         core.reject_current()
-        state_dict["status_banner"] = "REJECTED"
         append_history(state_dict, current.title, "REJECTED")
+        reset_kiosk_to_standby(core, state_dict)
     else:
         try:
             if core.approve_current(core_actor) is not current:
                 return None
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             state_dict["status_banner"] = f"BLOCKED ({type(exc).__name__})"
+            set_card_expiry(state_dict, PROPOSAL_BLOCKED_TTL_S, reason="done")
             return None
-        state_dict["status_banner"] = "APPROVED"
+        append_history(state_dict, current.title, "APPROVED")
         if state_dict.get("voice_task"):
+            reset_kiosk_to_standby(core, state_dict)
             return {
                 "type": "host_command",
                 "command": "dispatch_dsh",
@@ -237,6 +389,7 @@ def decide_displayed(
                 "prompt": current.summary,
                 "approved_by": actor,
             }
+        reset_kiosk_to_standby(core, state_dict)
     return {"type": "decision", "decision": decision, "proposal_id": current.proposal_id, "approved_by": actor}
 
 
@@ -255,6 +408,7 @@ def apply_proactive_notice(
     state_dict["proposal_summary"] = notice["summary"]
     state_dict["action_type"] = "notify_only"
     state_dict["status_banner"] = banner
+    set_card_expiry(state_dict, 12.0, reason="done")
     append_memory(state_dict, agent, notice["summary"], scene=scene)
     return {"type": "ui_navigate", "room": notice["room"]} if notice.get("room") else None
 
@@ -266,21 +420,22 @@ def project_paired_proposal(
     action_proposal_cls: Any,
 ) -> bool:
     """Mirror a paired ProposalService item onto the 7-inch touchscreen card."""
-    if core.kill_latched or state_dict.get("privacy_shield"):
-        return False
-
     status = str(getattr(proposal, "status", ""))
     pid = str(getattr(proposal, "id", ""))
     if not pid:
         return False
 
     if status == "pending_approval":
+        if core.kill_latched or state_dict.get("privacy_shield"):
+            return False
         if has_pending_proposal(core, state_dict) and state_dict.get("proposal_id") != pid:
             return False
         state_dict["action_type"] = getattr(proposal, "action_type", "notify_only")
         state_dict["action_label"] = getattr(proposal, "action_label", "确认执行") or "确认执行"
         state_dict["provider"] = getattr(proposal, "provider", "paired_proposal")
-        state_dict["window_title"] = getattr(proposal, "window_title", "") or state_dict.get("window_title", "我的桌面")
+        incoming_win = getattr(proposal, "window_title", "")
+        if incoming_win:
+            state_dict["window_title"] = incoming_win
         state_dict["evidence_frame_id"] = pid
         card = action_proposal_cls(
             proposal_id=pid,
@@ -296,15 +451,18 @@ def project_paired_proposal(
         state_dict["approval_id"] = None
         if core.current_proposal() is not None and core.current_proposal().proposal_id == pid:
             core.reject_current()
+        if status in ("executed", "rejected", "failed"):
+            append_history(state_dict, getattr(proposal, "title", pid), status.upper())
+            reset_kiosk_to_standby(core, state_dict)
+            return True
+        if core.kill_latched or state_dict.get("privacy_shield"):
+            reset_kiosk_to_standby(core, state_dict)
+            return True
         banner_map = {
             "approved": "APPROVED",
             "running_on_board": "DSH RUNNING",
-            "executed": "EXECUTED",
-            "rejected": "REJECTED",
-            "failed": "FAILED",
         }
         state_dict["status_banner"] = banner_map.get(status, state_dict.get("status_banner", "STANDBY"))
-        if status in ("executed", "rejected", "failed"):
-            append_history(state_dict, getattr(proposal, "title", pid), status.upper())
+        set_card_expiry(state_dict, PROPOSAL_PENDING_EXEC_TTL_S, reason="done")
         return True
     return False

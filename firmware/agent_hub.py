@@ -807,10 +807,11 @@ class AgentHubHTTP:
     def end_headers(self) -> None:
         buf = getattr(self, "_headers_buffer", [])
         lowered = [item.lower() for item in buf]
+        path = str(getattr(self, "path", ""))
         if not any(b"cache-control:" in item for item in lowered):
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
             self.send_header("Pragma", "no-cache")
-        if not any(b"access-control-allow-origin:" in item for item in lowered):
+        if not path.startswith("/api/timeline") and not any(b"access-control-allow-origin:" in item for item in lowered):
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")

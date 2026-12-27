@@ -16,9 +16,10 @@ STALE_AFTER = 1800
 
 
 class CalendarSync:
-    def __init__(self, directory):
+    def __init__(self, directory, *, on_activity=None):
         self.directory = Path(directory)
         self.cache = self.directory / "calendar.snapshot"
+        self.on_activity = on_activity
         self.lock = threading.Lock()
         self.challenge = secrets.token_hex(16)
         self.cipher = None
@@ -128,6 +129,11 @@ class CalendarSync:
             self.last_synced = now
             self.last_seen = time.monotonic()
             self.last_sent_at = sent_at
+        if self.on_activity is not None:
+            try:
+                self.on_activity()
+            except Exception:
+                pass
         nonce = secrets.token_bytes(12)
         return nonce + self.cipher.encrypt(nonce, envelope[:12], ACK_AAD)
 

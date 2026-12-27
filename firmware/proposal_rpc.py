@@ -16,11 +16,12 @@ PROPOSAL_OPS = ("list", "observe", "edit", "decision", "complete")
 
 
 class ProposalService:
-    def __init__(self, calendar, blocked, *, on_update=None, analyzer=None):
+    def __init__(self, calendar, blocked, *, on_update=None, analyzer=None, on_pc_activity=None):
         self.calendar = calendar
         self.blocked = blocked
         self.on_update = on_update
         self.analyzer = analyzer
+        self.on_pc_activity = on_pc_activity
         self.engine = None
         self.seen = {}
         self.lock = threading.Lock()
@@ -98,6 +99,11 @@ class ProposalService:
             else:
                 self._ensure_engine_locked()
                 response = self.dispatch(request.get("op"), request["args"])
+        if self.on_pc_activity is not None:
+            try:
+                self.on_pc_activity()
+            except Exception:
+                pass
         reply_nonce = secrets.token_bytes(12)
         payload = nonce + json.dumps(response, ensure_ascii=False).encode()
         return reply_nonce + cipher.encrypt(reply_nonce, payload, REPLY)

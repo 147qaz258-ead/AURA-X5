@@ -27,9 +27,9 @@ from face_follow import CameraController, FaceFollowHTTP, FaceFollowService, Ser
 from hub_actions import apply_turntable_action, create_hub_capability_registry, dispatch_voice_http, execute_hub_action
 from kiosk_state import (
     append_history as _append_history, append_memory as _append_memory, apply_proactive_notice,
-    build_initial_state, decide_displayed, display_proposal, has_pending_proposal, is_local_kiosk_ws,
-    is_private_client_ip, is_same_origin_local_request, project_paired_proposal, read_soc_temp_c,
-    sanitize_state_for_client,
+    build_initial_state, decide_displayed, display_proposal, expire_kiosk_card, has_pending_proposal,
+    is_local_kiosk_ws, is_private_client_ip, is_same_origin_local_request, mark_pc_seen,
+    project_paired_proposal, read_soc_temp_c, refresh_connected_pc, sanitize_state_for_client,
 )
 from paired_bridge import PairedBridgeHTTP, PairedBridgeService
 from proposal_rpc import ProposalHTTP, ProposalService
@@ -56,6 +56,7 @@ screen_ocr_processor = ScreenOCRProcessor()
 voice_client = VoiceControlClient()
 MAIN_LOOP = None
 ACTIVE_PROPOSALS: ProposalService | None = None
+ACTIVE_CALENDAR: CalendarSync | None = None
 
 
 def _schedule_coro(coro):
@@ -176,6 +177,11 @@ def _on_paired_proposal_update(proposal) -> None:
         _schedule_coro(broadcast_state())
 
 
+def _on_pc_activity() -> None:
+    if mark_pc_seen(state_dict):
+        _schedule_coro(broadcast_state())
+
+
 async def _offer_voice_task(prompt):
     if core.kill_latched or state_dict["privacy_shield"]:
         return
@@ -212,12 +218,16 @@ def open_calendar():
 
 
 def start_http_server(port: int = 8080, *, calendar=None):
-    global ACTIVE_PROPOSALS
+    global ACTIVE_PROPOSALS, ACTIVE_CALENDAR
     paired_calendar = calendar if calendar is not None else open_calendar()
+    if getattr(paired_calendar, "on_activity", None) is None:
+        paired_calendar.on_activity = _on_pc_activity
+    ACTIVE_CALENDAR = paired_calendar
     paired_proposals = ProposalService(
         paired_calendar,
         lambda: state_dict["privacy_shield"] or core.kill_latched,
         on_update=_on_paired_proposal_update,
+        on_pc_activity=_on_pc_activity,
     )
     ACTIVE_PROPOSALS = paired_proposals
     bridge_service = PairedBridgeService(
@@ -368,6 +378,8 @@ def start_http_server(port: int = 8080, *, calendar=None):
             if self._agent_hub_get() or self.follow_get() or self._calendar_get():
                 return
             if self.path.startswith("/api/status"):
+                expire_kiosk_card(core, state_dict)
+                refresh_connected_pc(state_dict, calendar=self.calendar_sync)
                 state_dict["soc_temp_c"] = read_soc_temp_c()
                 _sync_character_state()
                 state_dict["face_follow"] = follow_service.status()
@@ -409,6 +421,7 @@ async def broadcast_json(obj: dict):
 
 
 async def broadcast_state():
+    refresh_connected_pc(state_dict, calendar=ACTIVE_CALENDAR)
     state_dict["soc_temp_c"] = read_soc_temp_c()
     state_dict["kill_latched"] = core.kill_latched
     if not CLIENTS:
@@ -470,6 +483,8 @@ async def telemetry_loop(calendar: CalendarSync):
     while True:
         await asyncio.sleep(3.0)
         tick_count += 1
+        expire_kiosk_card(core, state_dict)
+        refresh_connected_pc(state_dict, calendar=calendar)
         camera_owner.tick()
         f_status = follow_service.status()
         state_dict["face_follow"] = f_status

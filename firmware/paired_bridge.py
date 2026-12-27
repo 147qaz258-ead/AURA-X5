@@ -12,6 +12,11 @@ import threading
 import time
 from typing import Any, Callable
 
+if __package__:
+    from .kiosk_state import mark_pc_seen
+else:
+    from kiosk_state import mark_pc_seen
+
 BRIDGE_REQUEST_AAD = b"aura-bridge-request/1"
 BRIDGE_REPLY_AAD = b"aura-bridge-reply/1"
 MAX_BRIDGE_BYTES = 2 * 1024 * 1024
@@ -84,6 +89,7 @@ class PairedBridgeService:
             if nonce in self.seen or len(self.seen) >= 4096:
                 raise ValueError("replayed bridge nonce")
             self.seen[nonce] = req["sent_at"] / 1000 + 121
+            mark_pc_seen(self.state_dict)
             response = self._dispatch(str(req.get("op") or ""), req["payload"])
 
         reply_nonce = secrets.token_bytes(12)
@@ -95,7 +101,7 @@ class PairedBridgeService:
             raise ValueError(f"unsupported bridge op: {op}")
 
         if op == "host_heartbeat":
-            self.state_dict["connected_pc"] = True
+            mark_pc_seen(self.state_dict)
             if isinstance(data.get("window_title"), str):
                 self.state_dict["window_title"] = data["window_title"][:120]
             if "privacy_shield" in data:
@@ -163,7 +169,7 @@ class PairedBridgeService:
         if op == "proactive_proposal":
             if self.core.kill_latched or self.state_dict.get("privacy_shield"):
                 return {"ok": False, "error": "blocked_by_safety_or_privacy"}
-            self.state_dict["connected_pc"] = True
+            mark_pc_seen(self.state_dict)
             sp = data.get("structured_proposal")
             if not isinstance(sp, dict) and data.get("title"):
                 sp = {

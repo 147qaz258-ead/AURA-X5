@@ -262,13 +262,27 @@ class ProactiveEngine:
             raw = json.loads(data)
             if isinstance(raw, list):
                 loaded: list[ProactiveProposal] = []
+                recovered = False
                 for item in raw[: self.max_items]:
                     if isinstance(item, dict) and item.get("id") and item.get("title"):
-                        loaded.append(ProactiveProposal(**{
+                        prop = ProactiveProposal(**{
                             k: v for k, v in item.items()
                             if k in ProactiveProposal.__dataclass_fields__
-                        }))
+                        })
+                        if prop.status == "running_on_board":
+                            prop.status = "failed"
+                            prop.error_detail = prop.error_detail or "board_restarted_during_execution"
+                            prop.result_text = "设备重启，中断中的板端任务已自动复位"
+                            prop.updated_at = _now_iso()
+                            self._append_audit(prop, "failed", "board_recovery", prop.error_detail)
+                            recovered = True
+                        loaded.append(prop)
                 self._proposals = loaded
+                if recovered:
+                    try:
+                        self._save_locked()
+                    except OSError:
+                        pass
         except Exception:
             if self.storage_cipher is not None:
                 raise

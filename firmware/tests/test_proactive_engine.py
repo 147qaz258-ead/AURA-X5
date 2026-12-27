@@ -146,6 +146,38 @@ class ProactiveEngineTests(unittest.TestCase):
             self.assertTrue(r2["skipped"])
             self.assertEqual(r1["proposal"]["action_type"], "copy_clipboard")
 
+    def test_stale_running_on_board_recovers_to_failed_on_reload(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "proposals.json"
+            engine = ProactiveEngine(store_path=store, env_file=Path(tmp) / "missing.env")
+            created = engine.observe(
+                window_title="终端",
+                text_excerpt="执行板端任务",
+                force=True,
+                structured_proposal={
+                    "title": "板端分析任务",
+                    "summary": "执行板端任务",
+                    "action_type": "dispatch_dsh",
+                    "action_label": "交给板端执行",
+                    "action_payload": {"prompt": "分析日志"},
+                    "provider": "central_agent",
+                },
+            )
+            pid = created["proposal"]["id"]
+            # Simulate a process crash while status was running_on_board
+            raw = json.loads(store.read_text(encoding="utf-8"))
+            raw[0]["status"] = "running_on_board"
+            store.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+
+            reloaded = ProactiveEngine(store_path=store, env_file=Path(tmp) / "missing.env")
+            prop = reloaded.get_proposal(pid)
+            self.assertIsNotNone(prop)
+            self.assertEqual(prop.status, "failed")
+            self.assertEqual(prop.error_detail, "board_restarted_during_execution")
+            self.assertIsNone(reloaded.active_pending())
+
 
 if __name__ == "__main__":
     unittest.main()

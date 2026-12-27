@@ -117,8 +117,11 @@ const pilot = launch(stage, reduceMotion, lite);
 stage.dataset.room = active.id;
 
 let busy = false;
+let activeRollback = null;
 let gesture = null;
 let ignoreClickUntil = 0;
+let submittedApprovalId = null;
+let roomBeforeProposal = null;
 let socket;
 let reconnectTimer = null;
 let snapshot = {};
@@ -213,10 +216,40 @@ function renderProactiveCard() {
   }
 }
 
+function cancelRollback() {
+  if (activeRollback) {
+    const { animations, drag } = activeRollback;
+    activeRollback = null;
+    clean(animations);
+    active.world.style.transform = '';
+    if (drag) clearPreview(drag);
+  }
+  busy = false;
+}
+
+function isProposalWaiting() {
+  return Boolean(snapshot.approval_id && !snapshot.kill_latched && !privacy);
+}
+
+function submitDecision(decision) {
+  if (!['approve', 'snooze', 'reject'].includes(decision)) return false;
+  const aid = snapshot.approval_id;
+  if (!aid || submittedApprovalId === aid || !isProposalWaiting()) return false;
+  if (send({ type: 'ui_decision', decision, approval_id: aid })) {
+    submittedApprovalId = aid;
+    for (const control of $$('[data-decision]')) control.disabled = true;
+    return true;
+  }
+  notifyOffline('审批操作');
+  return false;
+}
+
 function switchRoom(next, drag = 0) {
+  cancelRollback();
   if (!next || next === active || busy) return;
   if (gesture) {
     if (gesture.frame) cancelAnimationFrame(gesture.frame);
+    if (gesture.cardEl) gesture.cardEl.style.transform = '';
     clearPreview(gesture);
     gesture = null;
   }
@@ -267,30 +300,41 @@ stage.addEventListener('pointerdown', event => {
   if (stage.classList.contains('arriving')) {
     pilot.skip();
     // Never swallow clicks on real buttons/controls during arrival animation.
-    if (isInteractiveControl(event.target)) return;
+    if (isInteractiveControl(event.target)) {
+      cancelRollback();
+      ignoreClickUntil = 0;
+      return;
+    }
     ignoreClickUntil = performance.now() + 260;
     return;
   }
-  if (busy || !event.isPrimary || event.button !== 0) return;
-  if (isInteractiveControl(event.target)) return;
+  if (!event.isPrimary || event.button !== 0) return;
+  cancelRollback();
+  if (isInteractiveControl(event.target)) {
+    ignoreClickUntil = 0;
+    return;
+  }
 
-  const rapidTap = event.pointerType === 'touch' && performance.now() < ignoreClickUntil;
   ignoreClickUntil = 0;
 
   const scroller = event.target.closest('[data-scroll]');
+  const cardEl = active.id === 'now' && isProposalWaiting() ? event.target.closest('.focus-card') : null;
   gesture = {
     pointer: event.pointerId,
     x: event.clientX,
     y: event.clientY,
     started: performance.now(),
     month: Boolean(event.target.closest('[data-month-gesture]')),
+    proposalCard: Boolean(cardEl),
+    cardEl,
     scroller,
     scrollTop: scroller?.scrollTop,
     mouse: event.pointerType === 'mouse',
-    rapidTap: rapidTap ? event.target.closest('button') : null,
     dx: 0,
+    dy: 0,
     visual: 0,
     next: null,
+    nextDir: 0,
     axis: null,
     frame: 0,
   };
@@ -307,9 +351,15 @@ function clearPreview(drag) {
 
 function previewSwipe(drag) {
   drag.frame = 0;
+  if (drag.proposalCard && drag.cardEl) {
+    const clamped = Math.sign(drag.dx) * Math.min(72, Math.abs(drag.dx) * 0.6);
+    drag.cardEl.style.transform = clamped ? offset(clamped) : '';
+    return;
+  }
   if (!drag.dx) {
     clearPreview(drag);
     drag.next = null;
+    drag.nextDir = 0;
     drag.visual = 0;
     active.world.style.transform = '';
     return;
@@ -319,6 +369,7 @@ function previewSwipe(drag) {
   if (next !== drag.next) {
     clearPreview(drag);
     drag.next = next;
+    drag.nextDir = next ? dir : 0;
     if (next) expose(next, false);
   }
   const w = stage.clientWidth;
@@ -331,13 +382,16 @@ stage.addEventListener('pointermove', event => {
   const drag = gesture;
   if (!drag || drag.pointer !== event.pointerId) return;
   drag.dx = event.clientX - drag.x;
-  const dy = event.clientY - drag.y;
-  if (!drag.axis && Math.max(Math.abs(drag.dx), Math.abs(dy)) >= 14) {
-    drag.axis = Math.abs(drag.dx) > Math.abs(dy) * 1.25 ? 'x' : 'y';
-    if (drag.axis === 'x' || (drag.mouse && drag.scroller)) stage.setPointerCapture(drag.pointer);
+  drag.dy = event.clientY - drag.y;
+  if (!drag.axis && Math.max(Math.abs(drag.dx), Math.abs(drag.dy)) >= 14) {
+    drag.axis = Math.abs(drag.dx) > Math.abs(drag.dy) * 1.25 ? 'x' : 'y';
+    if (drag.axis === 'x' || (drag.mouse && drag.scroller)) {
+      try { stage.setPointerCapture(drag.pointer); } catch { /* synthetic pointer */ }
+    }
   }
-  if (drag.axis === 'y' && drag.mouse && drag.scroller) drag.scroller.scrollTop = drag.scrollTop - dy;
-  if (drag.axis !== 'x' || drag.month || lite || reduceMotion.matches || drag.frame) return;
+  if (drag.axis === 'y' && drag.mouse && drag.scroller) drag.scroller.scrollTop = drag.scrollTop - drag.dy;
+  if (drag.axis !== 'x' || drag.month || reduceMotion.matches || drag.frame) return;
+  if (!drag.proposalCard && lite) return;
   drag.frame = requestAnimationFrame(() => previewSwipe(drag));
 });
 
@@ -346,10 +400,17 @@ async function endGesture(event) {
   if (!drag || event.pointerId !== drag.pointer) return;
   gesture = null;
   if (drag.frame) cancelAnimationFrame(drag.frame);
-  if (!drag.axis) {
-    if (event.type === 'pointerup' && drag.rapidTap && event.target.closest('button') === drag.rapidTap) {
-      ignoreClickUntil = performance.now() + 220;
-      drag.rapidTap.click();
+  try {
+    if (stage.hasPointerCapture?.(drag.pointer)) stage.releasePointerCapture(drag.pointer);
+  } catch { /* ignore */ }
+  if (drag.cardEl) drag.cardEl.style.transform = '';
+  if (!drag.axis) return;
+  if (drag.proposalCard) {
+    const canceled = event.type !== 'pointerup';
+    const adx = Math.abs(drag.dx);
+    const ady = Math.abs(drag.dy);
+    if (!canceled && drag.axis === 'x' && adx >= 84 && adx > ady * 1.5) {
+      submitDecision(drag.dx > 0 ? 'approve' : 'reject');
     }
     return;
   }
@@ -374,18 +435,24 @@ async function endGesture(event) {
     return;
   }
   busy = true;
+  const rollback = [transition(active.world, [offset(drag.visual), offset(0)], 260)];
+  if (drag.next) {
+    const offscreen = (drag.nextDir || -Math.sign(drag.dx) || 1) * stage.clientWidth;
+    rollback.push(transition(drag.next.world, [offset(offscreen + drag.visual), offset(offscreen)], 260));
+  }
+  activeRollback = { animations: rollback, drag };
   try {
-    const rollback = [transition(active.world, [offset(drag.visual), offset(0)], 260)];
-    if (drag.next) {
-      const offscreen = -Math.sign(drag.dx) * stage.clientWidth;
-      rollback.push(transition(drag.next.world, [offset(offscreen + drag.visual), offset(offscreen)], 260));
-    }
     await wait(rollback);
-    active.world.style.transform = '';
-    clearPreview(drag);
-    clean(rollback);
+    if (activeRollback?.animations === rollback) {
+      active.world.style.transform = '';
+      clearPreview(drag);
+      clean(rollback);
+    }
   } finally {
-    busy = false;
+    if (activeRollback?.animations === rollback) {
+      activeRollback = null;
+      busy = false;
+    }
   }
 }
 
@@ -567,7 +634,9 @@ function handleActionClick(event) {
     closePairingHelp();
     return;
   }
-  if (busy || (event.detail && performance.now() < ignoreClickUntil)) {
+  const btn = event.target.closest('button');
+  if (btn) cancelRollback();
+  if (busy || (!btn && event.detail && performance.now() < ignoreClickUntil)) {
     event.preventDefault();
     return;
   }
@@ -579,7 +648,6 @@ function handleActionClick(event) {
     return;
   }
   if (!event.target.closest('.paint-toggle,.cast')) palette(false);
-  const btn = event.target.closest('button');
   if (!btn || btn.disabled) return;
 
   const { action, nav, date, command: cmd, decision, paint: color, profile, charDemo } = btn.dataset;
@@ -616,11 +684,7 @@ function handleActionClick(event) {
     else if (command(cmd, {}, '云台控制') && cmd === 'capture_now') react('work', '已请求提取屏幕日程。');
   }
   if (decision && !btn.hidden && !btn.disabled) {
-    if (snapshot.approval_id && send({ type: 'ui_decision', decision, approval_id: snapshot.approval_id })) {
-      for (const control of $$('[data-decision]')) control.disabled = true;
-    } else {
-      notifyOffline('审批操作');
-    }
+    submitDecision(decision);
   }
 }
 
@@ -701,10 +765,13 @@ function renderState(data) {
   }
 
   const waiting = Boolean(data.approval_id && !data.kill_latched && !privacy);
+  if (data.approval_id !== submittedApprovalId) submittedApprovalId = null;
   for (const button of $$('[data-decision]')) {
     const firstOffer = button.hidden && waiting;
     button.hidden = !waiting;
-    if (firstOffer || button.hidden || previous.approval_id !== data.approval_id) button.disabled = !waiting;
+    if (firstOffer || button.hidden || previous.approval_id !== data.approval_id) {
+      button.disabled = !waiting || (waiting && submittedApprovalId === data.approval_id);
+    }
   }
   const guideBtn = $('#btn-connect-guide');
   if (guideBtn) guideBtn.hidden = Boolean(waiting);
@@ -717,11 +784,21 @@ function renderState(data) {
   const gazeToggle = $('.gaze-toggle');
   if (paintToggle) paintToggle.disabled = Boolean(waiting || data.kill_latched);
   if (gazeToggle) gazeToggle.disabled = Boolean(waiting || data.kill_latched);
-  if ((data.kill_latched && !previous.kill_latched) || (waiting && previous.status_banner !== data.status_banner)) {
+  const prevShowProposal = Boolean(previous.action_type && previous.action_type !== 'standby' && !previousPrivacy);
+  const newProposalOffer = waiting && previous.approval_id !== data.approval_id;
+  if ((data.kill_latched && !previous.kill_latched) || newProposalOffer) {
+    if (newProposalOffer && active && active !== rooms[0]) roomBeforeProposal = active;
     switchRoom(rooms[0]);
   }
 
   const showProposal = Boolean(data.action_type && data.action_type !== 'standby' && !privacy);
+  if (prevShowProposal && !showProposal && roomBeforeProposal && active === rooms[0]) {
+    const restoreRoom = roomBeforeProposal;
+    roomBeforeProposal = null;
+    switchRoom(restoreRoom);
+  } else if (!showProposal && !waiting && active !== rooms[0]) {
+    roomBeforeProposal = null;
+  }
   stage.classList.toggle('proposal', showProposal);
   text('#window-name', privacy ? '预览已隐藏' : data.window_title || (pcOnline ? '我的桌面' : '等待连接电脑'));
   text(
@@ -901,8 +978,10 @@ function connect(force = false) {
     try { data = JSON.parse(event.data); } catch { return; }
     if (data?.type === 'ui_state') {
       renderState(data);
-    } else if (data?.type === 'decision' && data.decision === 'reject') {
-      react('think', '这项提议已拒绝。');
+    } else if (data?.type === 'decision') {
+      if (data.decision === 'reject') react('think', '已忽略这项建议。');
+      else if (data.decision === 'snooze') react('idle', '好的，已延后，稍后再看。');
+      else if (data.decision === 'approve') react('happy', '已采纳，正在处理。');
     } else if (data?.type === 'ui_navigate') {
       if (data.room) {
         const target = rooms.find(r => r.id === data.room);

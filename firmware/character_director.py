@@ -113,7 +113,7 @@ class VoiceControlClient:
     def get_status(self) -> Optional[Dict[str, Any]]:
         try:
             req = urllib.request.Request(f"{self.base_url}/status", method="GET")
-            with urllib.request.urlopen(req, timeout=1.2) as resp:
+            with urllib.request.urlopen(req, timeout=0.5) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 return data.get("voice") if isinstance(data, dict) else None
         except Exception:
@@ -194,6 +194,8 @@ class CharacterDirector:
         self._last_posture_ts: float = 0.0
         self._posture_hold_since: Optional[float] = None
         self._last_wave_emote_ts: float = 0.0
+        self._last_voice_probe_ts: float = 0.0
+        self.voice_probe_interval_s: float = 15.0
 
     def _play_gesture_sfx(self, name: str, cooldown_s: float = 2.0) -> None:
         now = time.monotonic()
@@ -844,8 +846,11 @@ class CharacterDirector:
         if cur == "IDLE" and idle_age >= self.sleep_timeout_s:
             self.set_state("SLEEPING", reason="inactivity_timeout")
 
-        # Sync voice snapshot periodically if not marked online yet
-        if not self.voice_info.get("online"):
+        # Sync voice snapshot periodically with cooldown so offline voice never stalls ticks
+        if not self.voice_info.get("online") and (
+            self._last_voice_probe_ts == 0.0 or (now - self._last_voice_probe_ts) >= self.voice_probe_interval_s
+        ):
+            self._last_voice_probe_ts = now
             snap = self.voice.get_status()
             if snap:
                 with self._lock:
