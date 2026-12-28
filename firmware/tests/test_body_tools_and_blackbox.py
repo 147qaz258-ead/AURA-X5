@@ -581,9 +581,13 @@ class BodyToolsAndBlackboxTests(unittest.TestCase):
     def test_wake_noise_filtering_and_loud_failure_reporting(self) -> None:
         from firmware.agent_telemetry import SHARED_EVENT_STREAM
 
-        # High-frequency telemetry streams must NOT wake dsh
+        # High-frequency telemetry streams and routine service heartbeats must NOT wake dsh
         self.assertFalse(should_wake_dsh_for_event({"topic": "voice.energy", "rms": 0.2}))
+        self.assertFalse(should_wake_dsh_for_event({"topic": "voice.state", "state": "IDLE", "prev": "LISTENING"}))
+        self.assertFalse(should_wake_dsh_for_event({"topic": "voice.utterance", "reason": "idle_timeout"}))
         self.assertFalse(should_wake_dsh_for_event({"topic": "gesture.position", "x": 12}))
+        self.assertFalse(should_wake_dsh_for_event({"topic": "gesture.ready", "heartbeat": True}))
+        self.assertFalse(should_wake_dsh_for_event({"topic": "custom.status", "heartbeat": True}))
         self.assertFalse(should_wake_dsh_for_event({"topic": "input.gesture", "kind": "position"}))
         self.assertFalse(should_wake_dsh_for_event({"topic": "input.touch"}, {"lightweight": True}))
         self.assertTrue(should_wake_dsh_for_event({"topic": "input.gesture", "kind": "flick_right"}, {"lightweight": False}))

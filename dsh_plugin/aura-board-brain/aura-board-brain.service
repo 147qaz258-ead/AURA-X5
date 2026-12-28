@@ -1,6 +1,6 @@
 [Unit]
 Description=AURA-X5 Board-Resident DSH Central Brain (Control Inversion Runtime)
-After=network-online.target aura-hdmi.service
+After=network-online.target aura-x5-hdmi.service
 Wants=network-online.target
 
 [Service]

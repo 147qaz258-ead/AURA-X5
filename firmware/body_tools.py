@@ -863,20 +863,38 @@ def send_dsh_wake_sync(
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
-NOISY_WAKE_EVENT_TOPICS = frozenset({"voice.energy", "gesture.position"})
+NOISY_WAKE_EVENT_TOPICS = frozenset({
+    "voice.energy",
+    "voice.state",
+    "voice.ready",
+    "voice.volume",
+    "voice.mute",
+    "voice.profile",
+    "voice.speech_start",
+    "voice.utterance",
+    "voice.reply",
+    "voice.stop",
+    "voice.barge_in",
+    "voice.transcript",
+    "gesture.position",
+    "gesture.ready",
+    "gesture.heartbeat",
+})
 
 
 def should_wake_dsh_for_event(
     event: Optional[dict[str, Any]],
     director_result: Optional[dict[str, Any]] = None,
 ) -> bool:
-    """Filter high-frequency telemetry streams (e.g. 7Hz voice.energy, gesture.position) from waking dsh."""
+    """Filter high-frequency telemetry streams and routine service heartbeats from waking dsh."""
     if isinstance(director_result, dict) and director_result.get("lightweight"):
         return False
     if not isinstance(event, dict):
         return False
     topic = str(event.get("topic") or "").strip().lower()
     if topic in NOISY_WAKE_EVENT_TOPICS:
+        return False
+    if event.get("heartbeat") is True:
         return False
     if topic == "input.gesture" and str(event.get("kind") or "").strip().lower() == "position":
         return False

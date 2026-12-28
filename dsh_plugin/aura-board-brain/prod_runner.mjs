@@ -57,10 +57,19 @@ function discoverDshModulesDir() {
     candidates.push(process.env.AURA_DSH_MODULES_DIR);
   }
   const boardRoot = path.resolve(__dirname, '..', '..');
+  try {
+    const nodePrefix = path.resolve(path.dirname(fs.realpathSync(process.execPath)), '..');
+    candidates.push(
+      path.join(nodePrefix, 'lib', 'node_modules', '@deepseek-ai', 'dsh', 'node_modules', '@deepseek-ai'),
+    );
+  } catch {
+    // Ignore unresolvable execPath
+  }
   candidates.push(
     path.join(boardRoot, 'node_modules', '@deepseek-ai', 'dsh', 'node_modules', '@deepseek-ai'),
     path.join(boardRoot, 'node_modules', '@deepseek-ai'),
     '/opt/aura_x5/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai',
+    '/opt/node/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai',
     '/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai',
     '/usr/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai',
     path.join(os.homedir(), '.local', 'lib', 'node_modules', '@deepseek-ai', 'dsh', 'node_modules', '@deepseek-ai'),
