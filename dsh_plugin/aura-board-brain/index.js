@@ -486,6 +486,7 @@ export async function apply(ctx, config = {}) {
           : -1;
         agent.send(
           {
+            id: `wake-${traceId}-${crypto.randomBytes(3).toString('hex')}`,
             role: 'user',
             content: [{ type: 'text', text }],
             source: { kind: 'user' },

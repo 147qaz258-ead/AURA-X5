@@ -859,6 +859,20 @@ def send_dsh_wake_sync(
     try:
         with urllib.request.urlopen(req, timeout=float(timeout_s)) as resp:
             return json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            raw = exc.read().decode("utf-8", errors="replace").strip()
+            if raw:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict) and parsed.get("error"):
+                    detail = str(parsed["error"])
+                else:
+                    detail = raw[:240]
+        except Exception:
+            pass
+        msg = f"HTTP {exc.code}: {detail}" if detail else f"{type(exc).__name__}: {exc}"
+        return {"ok": False, "status": exc.code, "error": msg}
     except Exception as exc:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 

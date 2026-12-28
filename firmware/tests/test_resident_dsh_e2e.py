@@ -494,6 +494,76 @@ class ResidentDshControlInversionE2ETests(unittest.TestCase):
                 self.assertEqual(rec["user_feedback"]["feedback"], "snooze")
                 self.assertEqual(rec["user_feedback"]["button_id"], "btn_custom_later")
 
+    def test_resident_dsh_rapid_concurrent_wakes_never_collide_on_undefined_message_id(self) -> None:
+        """Multiple rapid /wake signals queued back-to-back must each carry a unique message id (no HTTP 500)."""
+        runner = ROOT / "dsh_plugin" / "aura-board-brain" / "e2e_runner.mjs"
+        self.assertTrue(runner.is_file(), f"missing resident dsh runner: {runner}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cal = CalendarSync(Path(tmp))
+            fresh_core = SafetyGatedAgentCore(hid_kb_path=str(Path(tmp) / "missing" / "hid"))
+            with patch.dict(os.environ, {"AURA_MIN_CARD_COOLDOWN_S": "0"}, clear=False), patch.object(hub, "core", fresh_core):
+                reset_kiosk_to_standby(hub.core, hub.state_dict)
+                server, body_port = hub.start_http_server(0, calendar=cal)
+                self.addCleanup(server.server_close)
+                self.addCleanup(server.shutdown)
+                body_base = f"http://127.0.0.1:{body_port}"
+
+                node_bin = _find_node_binary()
+                dsh_env = dict(os.environ)
+                dsh_env["AURA_BODY_API_URL"] = body_base
+                dsh_env["AURA_DSH_WAKE_PORT"] = "0"
+                proc = subprocess.Popen(
+                    [node_bin, str(runner)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    env=dsh_env,
+                )
+
+                def _cleanup_dsh() -> None:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+
+                self.addCleanup(_cleanup_dsh)
+                ready_line = proc.stdout.readline().strip()
+                self.assertTrue(ready_line.startswith("READY "), f"unexpected ready line: {ready_line}")
+                ready = json.loads(ready_line.removeprefix("READY "))
+                wake_url = f"http://127.0.0.1:{ready['wake_port']}/wake"
+
+                # Fire 4 rapid non-blocking wakes back-to-back so multiple messages sit in inbox["next-turn"] together
+                results = [
+                    send_dsh_wake_sync(
+                        "sensor_event",
+                        source="api_event",
+                        payload={"topic": "input.gesture", "kind": "approach", "seq": idx},
+                        trace_id=f"tr-burst-{idx}",
+                        wait=False,
+                        wake_url=wake_url,
+                        timeout_s=5.0,
+                    )
+                    for idx in range(4)
+                ]
+                for idx, res in enumerate(results):
+                    self.assertTrue(res.get("ok"), f"burst wake #{idx} failed: {res}")
+
+                # Wait for queued turns to drain cleanly by issuing a final synchronous wake
+                final_res = send_dsh_wake_sync(
+                    "sensor_event",
+                    source="api_event",
+                    payload={"topic": "input.gesture", "kind": "leave", "seq": 99},
+                    trace_id="tr-burst-final",
+                    wait=True,
+                    wake_url=wake_url,
+                    timeout_s=15.0,
+                )
+                self.assertTrue(final_res.get("ok"), f"final burst wake failed: {final_res}")
+
 
 if __name__ == "__main__":
     unittest.main()
