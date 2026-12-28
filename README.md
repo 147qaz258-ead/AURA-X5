@@ -9,20 +9,27 @@ AURA-X5 is a full-stack **desktop embodied proactive AI companion platform** com
 
 ---
 
-## Stage 3 Full-System Videos & Live Demo
+## Stage 3 Official Submission & Demo Videos
 
-Click either video cover below to watch/download directly from the **Stage 3 Release (`v3.0-stage3`)**, or browse the in-repo HD copies in [`docs/evidence/stage3/`](./docs/evidence/stage3/):
+- **Official Showcase PR #61:** https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter/pull/61 (`Stage completed: 3` · Submitted `2026-12-28 23:57:25 UTC+8` · Status: `open`)
+- **Discord Final Check-In & Thread:** https://discord.com/channels/1300358874280230994/1569684675004334110
+- **Release Guide (Two Distinct Releases):**
+  - **`stage3-demo` (Official PR Submission Video):** https://github.com/147qaz258-ead/AURA-X5/releases/tag/stage3-demo — contains [`AURA-X5_Stage3_Fast.mp4`](https://github.com/147qaz258-ead/AURA-X5/releases/download/stage3-demo/AURA-X5_Stage3_Fast.mp4) (`3 min 06 s`, `1080p`), referenced directly by Showcase PR #61.
+  - **`v3.0-stage3` (Extended Showcase & Uncut Live Hardware Demo):** https://github.com/147qaz258-ead/AURA-X5/releases/tag/v3.0-stage3 — contains the full narrated showcase (`AURA-X5_Stage3_Demo_Video_1080p.mp4`) and the uncut original-audio live hardware recording (`aura_x5_stage3_live_demo.mp4`).
+
+Click either video cover below to watch/download from **`v3.0-stage3`**, or open the in-repo 720p copies in [`docs/evidence/stage3/`](./docs/evidence/stage3/):
 
 | 🎬 Full Stage 3 Official Showcase Video (`03:05`, Narrated + Subtitles) | 🎥 Uncut One-Take Live Hardware Demo (`01:59`, Original Voice + Device Audio) |
 |---|---|
 | [![Watch Stage 3 Showcase Video](./docs/evidence/stage3/cover_showcase_video.jpg)](https://github.com/147qaz258-ead/AURA-X5/releases/download/v3.0-stage3/AURA-X5_Stage3_Demo_Video_1080p.mp4) | [![Watch Uncut Live Hardware Demo](./docs/evidence/stage3/cover_live_demo_video.jpg)](https://github.com/147qaz258-ead/AURA-X5/releases/download/v3.0-stage3/aura_x5_stage3_live_demo.mp4) |
-| **1080p Full Release:** [`AURA-X5_Stage3_Demo_Video_1080p.mp4`](https://github.com/147qaz258-ead/AURA-X5/releases/download/v3.0-stage3/AURA-X5_Stage3_Demo_Video_1080p.mp4) · **In-Repo 720p:** [`aura_x5_stage3_showcase.mp4`](./docs/evidence/stage3/aura_x5_stage3_showcase.mp4) | **Direct Release:** [`aura_x5_stage3_live_demo.mp4`](https://github.com/147qaz258-ead/AURA-X5/releases/download/v3.0-stage3/aura_x5_stage3_live_demo.mp4) · **In-Repo 720p:** [`aura_x5_stage3_live_demo.mp4`](./docs/evidence/stage3/aura_x5_stage3_live_demo.mp4) |
+| **1080p Full Release (`v3.0-stage3`):** [`AURA-X5_Stage3_Demo_Video_1080p.mp4`](https://github.com/147qaz258-ead/AURA-X5/releases/download/v3.0-stage3/AURA-X5_Stage3_Demo_Video_1080p.mp4) · **In-Repo 720p:** [`aura_x5_stage3_showcase.mp4`](./docs/evidence/stage3/aura_x5_stage3_showcase.mp4) | **Direct Release (`v3.0-stage3`):** [`aura_x5_stage3_live_demo.mp4`](https://github.com/147qaz258-ead/AURA-X5/releases/download/v3.0-stage3/aura_x5_stage3_live_demo.mp4) · **In-Repo 720p:** [`aura_x5_stage3_live_demo.mp4`](./docs/evidence/stage3/aura_x5_stage3_live_demo.mp4) |
 
 <p align="center">
   <img src="./docs/evidence/stage3/stage3_live_preview.gif" alt="AURA-X5 Stage 3 Live Hardware & Desktop Console Demo Preview" width="84%" />
 </p>
 
-- **Stage 3 Release & All Videos:** https://github.com/147qaz258-ead/AURA-X5/releases/tag/v3.0-stage3
+- **Official PR Submission Release (`stage3-demo`):** https://github.com/147qaz258-ead/AURA-X5/releases/tag/stage3-demo
+- **Extended Showcase & Uncut Live Release (`v3.0-stage3`):** https://github.com/147qaz258-ead/AURA-X5/releases/tag/v3.0-stage3
 - **Stage 3 Evidence Index & Timeline:** [`docs/evidence/stage3/README.md`](./docs/evidence/stage3/README.md)
 
 | 01 · 7" Companion Proactive Card & Live Voice Telemetry | 02 · PC Console Real-Time Face Lock & 3D Spatial View | 03 · Encrypted PC ↔ RDK X5 Unified Calendar Sync |

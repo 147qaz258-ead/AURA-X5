@@ -2,7 +2,7 @@
 
 > **Official Requirement:** [`stages/stage3-launch.md`](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter/blob/main/stages/stage3-launch.md)  
 > **Benchmark Runner:** [`scripts/benchmark_bpu_concurrent.py`](../scripts/benchmark_bpu_concurrent.py)  
-> **Honesty Policy:** No fabricated numbers. Entries marked `PENDING_ON_RDK_X5` will be populated directly from JSON logs generated on live RDK X5 hardware during Stage 3 testing.
+> **Honesty Policy:** No fabricated numbers. All Stage 3 BPU benchmark metrics below are populated directly from raw JSON logs generated on live RDK X5 hardware (`docs/evidence/stage3/bpu_yolo_benchmark.json` and `docs/evidence/stage3/bpu_benchmark.json`). Unverified hardware HIL items and measured throughput bottlenecks are explicitly disclosed under Section 4.
 
 ---
 
@@ -20,8 +20,8 @@ python3 scripts/benchmark_bpu_concurrent.py \
 
 | Model & Runtime | Input Resolution | End-to-End Latency (Avg / P95) | Throughput (FPS / Hz) | Concurrent Workload #2 | CPU / BPU Utilization | SoC Temp & Test Duration | Evidence File |
 |---|---|---|---|---|---|---|---|
-| `mobilenetv2_224x224_nv12` (`hbm_runtime 1.24.5` / HBRT `3.15.55.0`) | `1×3×224×224` (`NV12`) | **1.88 ms** / P95 **2.25 ms** (Max `22.46 ms`) | **471.73 FPS** (`16,553` frames) | Concurrent UI state render + GPIO/sensor telemetry poll (`0.2 Hz` measured) | CPU **17.7%** + Bayes 10-TOPS BPU active | `49.8 °C -> max 52.1 °C` (**35.09 s**) | [`docs/evidence/stage3/bpu_benchmark.json`](evidence/stage3/bpu_benchmark.json) |
-| `yolo11n_detect_bayese_640x640_nv12` (`hbm_runtime 1.24.5` / HBRT `3.15.55.0`) | `1×3×640×640` (`NV12`) | **15.48 ms** / P95 **23.76 ms** (Max `41.08 ms`) | **51.12 FPS** (`1,810` frames) | Concurrent UI state render + GPIO/sensor telemetry poll (`2.6 Hz` measured) | CPU **12.8%** + Bayes 10-TOPS BPU active | `51.4 °C -> max 51.8 °C` (**35.41 s**) | [`docs/evidence/stage3/bpu_yolo_benchmark.json`](evidence/stage3/bpu_yolo_benchmark.json) |
+| `mobilenetv2_224x224_nv12` (`hbm_runtime 1.24.5` / HBRT `3.15.55.0`) | `1×3×224×224` (`NV12`) | **1.88 ms** / P95 **2.25 ms** (Max `22.46 ms`) | **471.73 FPS** (`16,553` frames) | Concurrent UI state render + GPIO/sensor telemetry poll (`0.20 Hz` measured vs `20 Hz` target) | CPU **17.7%** + Bayes 10-TOPS BPU active | `49.8 °C -> max 52.1 °C` (**35.09 s**) | [`docs/evidence/stage3/bpu_benchmark.json`](evidence/stage3/bpu_benchmark.json) |
+| `yolo11n_detect_bayese_640x640_nv12` (`hbm_runtime 1.24.5` / HBRT `3.15.55.0`) | `1×3×640×640` (`NV12`) | **15.48 ms** / P95 **23.76 ms** (Max `41.08 ms`) | **51.12 FPS** (`1,810` frames) | Concurrent UI state render + GPIO/sensor telemetry poll (`2.60 Hz` measured vs `20 Hz` target) | CPU **12.8%** + Bayes 10-TOPS BPU active | `51.4 °C -> max 51.8 °C` (**35.41 s**) | [`docs/evidence/stage3/bpu_yolo_benchmark.json`](evidence/stage3/bpu_yolo_benchmark.json) |
 
 ### ROS 2 Humble Live Bring-Up Verification (On RDK X5 `Linux 6.1.83 aarch64`)
 - `ros2 launch aura_x5_ros aura_x5.launch.py` launched **4/4 nodes** live (`/aura_sensor_node`, `/aura_bpu_perception_node`, `/aura_safety_gate_node`, `/aura_actuator_ui_bridge_node`) publishing **12 active `/aura/*` topics**;
@@ -77,4 +77,6 @@ AURA-X5 can inject real OS-level keyboard/mouse events via `/dev/hidg0` and `/de
 | `hbm_runtime` only runs on RDK X5 ARM64 Linux (not on Windows x64 dev PC) | Unit tests on PC test contract/logic only; BPU inference must be benchmarked on RDK X5 | Always execute `scripts/benchmark_bpu_concurrent.py` directly on RDK X5 via SSH |
 | USB-C OTG Gadget requires a data-capable cable connected to the OTG port | Charge-only cables fail to enumerate `ecm.usb0` / `/dev/hidg0` | Verify `ls /sys/class/udc` and `/dev/hidg0`; re-run `sudo bash firmware/usb_gadget_setup.sh` or fall back to LAN WebSocket (`192.168.128.10:8765`) |
 | Kill-Switch intentionally latches after activation | Subsequent approvals raise `RuntimeError` until explicitly cleared | Confirm host desktop state is safe, then call `ros2 service call /aura/reset_kill_latch std_srvs/srv/Trigger` (or restart `aura_safety_gate_node`) |
-| Single-frame `224×224` MobileNetV2 cannot read fine 12px Chinese desktop text | Limits fine-grained OCR on dense code screens without tiling | Use active-window title + `640×640` ROI tiling pipeline for Stage 3 PP-OCRv5 / YOLOv8 extension |
+| Single-frame `224×224` MobileNetV2 cannot read fine 12px Chinese desktop text | Limits fine-grained OCR on dense code screens without tiling | Use active-window title + `640×640` ROI tiling pipeline for desktop text extraction |
+| Concurrent secondary UI/telemetry poll achieved `2.60 Hz` (YOLO11n) / `0.20 Hz` (MobileNetV2) vs `20 Hz` script target | Secondary telemetry loop updates slower than `20 Hz` under sustained BPU stress | Decouple telemetry polling and UI rendering into non-blocking async workers in future iterations |
+| 8-step physical HAT/HIL checklist (`verification/physical_test_plan.csv`) and discrete EC11 / Kill-Switch / DPDT GPIO interrupt bench tests remain `NOT_RUN` | Physical interrupt latency (`<50 ms`) and power-rail cut are verified in firmware/unit tests rather than logged bench HIL runs | Execute `verification/physical_test_plan.csv` Steps 1–8 on assembled V1 HAT or wired V2 GPIO console and archive raw bench logs |
