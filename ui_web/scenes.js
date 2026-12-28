@@ -231,11 +231,70 @@ function isProposalWaiting() {
   return Boolean(snapshot.approval_id && !snapshot.kill_latched && !privacy);
 }
 
-function submitDecision(decision) {
+const DEFAULT_DECISION_BUTTONS = [
+  { decision: 'approve', label: '批准', primary: true },
+  { decision: 'snooze', label: '延后', primary: false },
+  { decision: 'reject', label: '忽略', primary: false },
+];
+const INTENT_TO_DECISION = {
+  accept: 'approve',
+  snooze: 'snooze',
+  dismiss: 'reject',
+};
+
+function renderDecisionButtons(data, previous, waiting) {
+  const buttons = $$('[data-decision]');
+  const customButtons = Array.isArray(data.card_buttons)
+    ? data.card_buttons.filter(item => item && typeof item === 'object' && item.label)
+    : [];
+  const useCustom = waiting && customButtons.length > 0;
+  const offerChanged = previous.approval_id !== data.approval_id;
+
+  buttons.forEach((button, idx) => {
+    const firstOffer = button.hidden && waiting;
+    if (!waiting) {
+      button.hidden = true;
+      button.disabled = true;
+      delete button.dataset.buttonId;
+      return;
+    }
+    if (useCustom) {
+      const spec = customButtons[idx];
+      if (!spec) {
+        button.hidden = true;
+        button.disabled = true;
+        delete button.dataset.buttonId;
+        return;
+      }
+      const mappedDecision = INTENT_TO_DECISION[spec.intent] || DEFAULT_DECISION_BUTTONS[idx]?.decision || 'reject';
+      const isPrimary = spec.intent === 'accept';
+      button.dataset.decision = mappedDecision;
+      if (spec.id) button.dataset.buttonId = String(spec.id);
+      else delete button.dataset.buttonId;
+      button.classList.toggle('primary', isPrimary);
+      button.innerHTML = `${isPrimary ? icon('check') : ''}${escape(String(spec.label))}`;
+      button.hidden = false;
+    } else {
+      const fallback = DEFAULT_DECISION_BUTTONS[idx] || DEFAULT_DECISION_BUTTONS[0];
+      button.dataset.decision = fallback.decision;
+      delete button.dataset.buttonId;
+      button.classList.toggle('primary', fallback.primary);
+      button.innerHTML = `${fallback.primary ? icon('check') : ''}${escape(fallback.label)}`;
+      button.hidden = false;
+    }
+    if (firstOffer || offerChanged) {
+      button.disabled = submittedApprovalId === data.approval_id;
+    }
+  });
+}
+
+function submitDecision(decision, buttonId = null) {
   if (!['approve', 'snooze', 'reject'].includes(decision)) return false;
   const aid = snapshot.approval_id;
   if (!aid || submittedApprovalId === aid || !isProposalWaiting()) return false;
-  if (send({ type: 'ui_decision', decision, approval_id: aid })) {
+  const payload = { type: 'ui_decision', decision, approval_id: aid };
+  if (buttonId) payload.button_id = String(buttonId);
+  if (send(payload)) {
     submittedApprovalId = aid;
     for (const control of $$('[data-decision]')) control.disabled = true;
     return true;
@@ -684,7 +743,7 @@ function handleActionClick(event) {
     else if (command(cmd, {}, '云台控制') && cmd === 'capture_now') react('work', '已请求提取屏幕日程。');
   }
   if (decision && !btn.hidden && !btn.disabled) {
-    submitDecision(decision);
+    submitDecision(decision, btn.dataset.buttonId || null);
   }
 }
 
@@ -766,13 +825,7 @@ function renderState(data) {
 
   const waiting = Boolean(data.approval_id && !data.kill_latched && !privacy);
   if (data.approval_id !== submittedApprovalId) submittedApprovalId = null;
-  for (const button of $$('[data-decision]')) {
-    const firstOffer = button.hidden && waiting;
-    button.hidden = !waiting;
-    if (firstOffer || button.hidden || previous.approval_id !== data.approval_id) {
-      button.disabled = !waiting || (waiting && submittedApprovalId === data.approval_id);
-    }
-  }
+  renderDecisionButtons(data, previous, waiting);
   const guideBtn = $('#btn-connect-guide');
   if (guideBtn) guideBtn.hidden = Boolean(waiting);
   if (waiting || data.kill_latched) {

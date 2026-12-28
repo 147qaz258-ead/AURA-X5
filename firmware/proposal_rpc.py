@@ -28,12 +28,6 @@ class ProposalService:
         self.seen = {}
         self.lock = threading.Lock()
 
-    def set_analyzer(self, analyzer) -> None:
-        with self.lock:
-            self.analyzer = analyzer
-            if self.engine is not None:
-                self.engine.analyzer = analyzer
-
     def _ensure_engine_locked(self):
         if self.engine is None:
             self.engine = ProactiveEngine(
@@ -51,30 +45,6 @@ class ProposalService:
                 return {"ok": False, "error": "设备已暂停处理提案"}
             engine = self._ensure_engine_locked()
             return engine.decide(decision, proposal_id, approved_by=approved_by)
-
-    def observe_internal(
-        self,
-        *,
-        window_title: str = "",
-        process_name: str = "",
-        text_excerpt: str = "",
-        source: str = "orchestrator_delegate",
-        force: bool = True,
-        preferred_action: str = "",
-    ):
-        """Thread-safe in-process observation entrypoint for on-board orchestrator delegation."""
-        with self.lock:
-            if self.blocked():
-                return {"ok": False, "error": "设备当前处于隐私保护或急停状态，已暂停生成提案"}
-            engine = self._ensure_engine_locked()
-            return engine.observe(
-                window_title=window_title,
-                process_name=process_name,
-                text_excerpt=text_excerpt,
-                source=source,
-                force=force,
-                preferred_action=preferred_action,
-            )
 
     def handle(self, body):
         from cryptography.exceptions import InvalidTag
@@ -121,23 +91,43 @@ class ProposalService:
                     "board_dsh_active": probe_resident_dsh_health(engine.dsh_wake_url)}
         if op == "observe":
             sp = args.get("structured_proposal")
+            w_title = str(args.get("window_title") or "").strip()[:160]
+            p_name = str(args.get("process_name") or "").strip()[:80]
+            excerpt = str(args.get("text_excerpt") or "").strip()[:2400]
+            pref_action = str(args.get("preferred_action") or "").strip()[:48]
+            src = str(args.get("source") or "pc_panel").strip()[:32]
+            force_flag = args.get("force") is True
+            if not w_title and not excerpt and not isinstance(sp, dict):
+                raise ValueError("观察上下文不能为空（需提供窗口标题或页面文本）")
             notify_dsh_wake(
                 "proposal_observed",
                 source="proposal_rpc",
                 payload={
-                    "window_title": str(args.get("window_title") or "")[:120],
-                    "process_name": str(args.get("process_name") or "")[:64],
-                    "source": str(args.get("source") or "pc_panel")[:32],
+                    "window_title": w_title,
+                    "process_name": p_name,
+                    "text_excerpt": excerpt,
+                    "preferred_action": pref_action,
+                    "source": src,
+                    "force": force_flag,
                 },
                 wake_url=engine.dsh_wake_url,
             )
-            return engine.observe(window_title=args.get("window_title", ""),
-                                  process_name=args.get("process_name", ""),
-                                  text_excerpt=args.get("text_excerpt", ""),
-                                  source=args.get("source", "pc_panel"),
-                                  force=args.get("force") is True,
-                                  preferred_action=args.get("preferred_action", ""),
-                                  structured_proposal=sp if isinstance(sp, dict) else None)
+            if isinstance(sp, dict) or engine.analyzer is not None:
+                return engine.observe(
+                    window_title=w_title,
+                    process_name=p_name,
+                    text_excerpt=excerpt,
+                    source=src,
+                    force=force_flag,
+                    preferred_action=pref_action,
+                    structured_proposal=sp if isinstance(sp, dict) else None,
+                )
+            return {
+                "ok": True,
+                "delegated_to": "resident_dsh",
+                "skipped": False,
+                "reason": "delegated_to_resident_dsh",
+            }
         pid = args.get("proposal_id")
         if not isinstance(pid, str) or not pid:
             raise ValueError("missing proposal id")

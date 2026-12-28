@@ -438,7 +438,7 @@ export function mountPlayground({ $, replace, runtimeBus = null, onNotify = null
       setNote(tab, `正在处理：${text.slice(0, 24)}…`);
       render();
       try {
-        const res = await postJson('/api/agent/chat', { text, source: 'kiosk_playground' }, 45000);
+        const res = await postJson('/api/agent/chat', { text, source: 'kiosk_playground', wait: true }, 45000);
         setNote(
           tab,
           res.ok
@@ -473,6 +473,7 @@ export function mountPlayground({ $, replace, runtimeBus = null, onNotify = null
         const res = await postJson('/api/agent/proactive_pulse', {
           reason: 'kiosk_touch_report',
           force_speak: true,
+          wait: true,
         }, 30000);
         setNote(
           tab,

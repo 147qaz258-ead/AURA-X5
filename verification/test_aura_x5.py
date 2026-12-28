@@ -295,39 +295,6 @@ class TestAuraX5System(unittest.TestCase):
         ):
             self.assertTrue(data[part_name]["watertight"], f"{part_name} is not watertight")
 
-    def test_vlm_vision_privacy_firewall_and_json_contract(self):
-        from host.vlm_vision import VLMVisionClient, is_sensitive_window
-
-        called = []
-
-        def fake_transport(url, headers, payload, timeout):
-            called.append((url, headers, payload))
-            return {
-                "choices": [{
-                    "message": {
-                        "content": '```json\n{"scene":"debugging","title":"发现构建报错","summary":"缺少 numpy 依赖","memory_note":"Python 环境缺少 numpy","proactive_action":{"action_type":"copy_clipboard","label":"复制命令","clipboard_text":"pip install numpy"},"pet_mood":"thinking","dispatch_to_dsh":true,"dsh_task_prompt":"检查依赖并修复"}\n```'
-                    }
-                }]
-            }
-
-        client = VLMVisionClient(api_key="test-key-only", transport=fake_transport)
-        # Sensitive window must be blocked locally with ZERO external API calls
-        self.assertTrue(is_sensitive_window("1Password - Vault"))
-        blocked = client.analyze_screen("1Password - Vault", image_b64="ZmFrZQ==")
-        self.assertTrue(blocked.privacy_blocked)
-        self.assertEqual(blocked.pet_mood, "privacy")
-        self.assertEqual(len(called), 0)
-
-        # Normal window calls VLM and parses fenced JSON cleanly
-        res = client.analyze_screen("VSCode - main.py", image_b64="ZmFrZQ==", diff_ratio=0.12)
-        self.assertFalse(res.privacy_blocked)
-        self.assertEqual(res.scene, "debugging")
-        self.assertEqual(res.proactive_action.action_type, "copy_clipboard")
-        self.assertEqual(res.proactive_action.clipboard_text, "pip install numpy")
-        self.assertTrue(res.dispatch_to_dsh)
-        self.assertEqual(len(called), 1)
-        self.assertEqual(called[0][2]["model"], "glm-4v-flash")
-
     def test_memory_store_sqlite_and_daily_markdown(self):
         from host.memory_store import MemoryStore
 

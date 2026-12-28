@@ -323,6 +323,177 @@ class ResidentDshControlInversionE2ETests(unittest.TestCase):
                 self.assertIn("read_body_context", tool_names)
                 self.assertGreaterEqual(len(llm_requests), 2)
 
+                # Verify cross-end voice AgentRouter, /api/agent/chat, /api/agent/proactive_pulse, and /api/agent/turns
+                from services.voice.agent_bridge import AgentRouter
+
+                with patch.dict(os.environ, {"AURA_DSH_WAKE_URL": wake_url}, clear=False):
+                    server2, hub_port = hub.start_http_server(0, calendar=cal)
+                    self.addCleanup(server2.server_close)
+                    self.addCleanup(server2.shutdown)
+                    hub_base = f"http://127.0.0.1:{hub_port}"
+
+                    router = AgentRouter(hub_url=hub_base)
+                    voice_reply = router.ask("帮我看看现在状态", timeout=20.0)
+                    self.assertIn("已核实板端状态", voice_reply.text)
+                    self.assertNotIn("empty reply", voice_reply.text)
+
+                    # Verify /api/agent/turns recorded the chat turn
+                    with urllib.request.urlopen(f"{hub_base}/api/agent/turns?limit=10", timeout=5) as resp:
+                        turns_body = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(turns_body.get("ok"))
+                    self.assertTrue(
+                        any(t.get("final_reply") == "已核实板端状态，当前桌面安静无打扰。" for t in turns_body["turns"]),
+                        f"Expected recorded turn in /api/agent/turns, got: {turns_body['turns']}",
+                    )
+
+                    # Verify /api/agent/proactive_pulse returns ok + reply
+                    pulse_req = urllib.request.Request(
+                        f"{hub_base}/api/agent/proactive_pulse",
+                        data=json.dumps({"reason": "e2e_check", "force_speak": True}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(pulse_req, timeout=20) as resp:
+                        pulse_body = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(pulse_body.get("ok"), f"proactive_pulse failed: {pulse_body}")
+                    self.assertEqual(pulse_body.get("reply"), "已核实板端状态，当前桌面安静无打扰。")
+
+    def test_proposal_observe_delegates_full_context_and_wakeup_failure_marks_failed(self) -> None:
+        from firmware.agent_telemetry import AgentEventStream, ModelPoolConfig, WakeupScheduler
+        from firmware.agent_hub import AgentHubService
+        from firmware.proposal_rpc import ProposalService
+        import asyncio
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cal = CalendarSync(Path(tmp))
+            svc = ProposalService(cal, lambda: False)
+            svc._ensure_engine_locked()
+
+            with patch("firmware.proposal_rpc.notify_dsh_wake") as mock_wake:
+                res = svc.dispatch(
+                    "observe",
+                    {
+                        "window_title": "微信 - 项目群",
+                        "process_name": "WeChat.exe",
+                        "text_excerpt": "明天上午 10 点评审地瓜派方案",
+                        "preferred_action": "create_calendar_event",
+                        "source": "pc_panel",
+                        "force": True,
+                    },
+                )
+            self.assertTrue(res.get("ok"), f"observe should delegate cleanly: {res}")
+            self.assertEqual(res.get("delegated_to"), "resident_dsh")
+            self.assertNotEqual(res.get("error"), "central_analyzer_not_configured")
+            mock_wake.assert_called_once()
+            sent_payload = mock_wake.call_args.kwargs["payload"]
+            self.assertEqual(sent_payload["text_excerpt"], "明天上午 10 点评审地瓜派方案")
+            self.assertEqual(sent_payload["preferred_action"], "create_calendar_event")
+
+            # WakeupScheduler must mark job failed when resident dsh is unreachable
+            ev_stream = AgentEventStream(log_path=Path(tmp) / "events.jsonl")
+            sched = WakeupScheduler(store_path=Path(tmp) / "wakeups.json", event_stream=ev_stream)
+            cfg = ModelPoolConfig(path=Path(tmp) / "models.json")
+            hub_svc = AgentHubService(
+                calendar_sync=cal,
+                state_dict={},
+                director=hub.director,
+                follow_service=hub.follow_service,
+                servo_owner=hub.servo_owner,
+                voice_client=hub.voice_client,
+                schedule_coro=lambda c: c.close(),
+                broadcast_json=lambda _o: asyncio.sleep(0),
+                broadcast_state=lambda: asyncio.sleep(0),
+                model_config=cfg,
+                event_stream=ev_stream,
+                wakeup_scheduler=sched,
+                dsh_wake_url="http://127.0.0.1:1/wake",
+            )
+            self.addCleanup(sched.stop)
+            job = sched.schedule(goal="检查会议", after_seconds=1.0)
+            fired = sched.tick_once(now_ts=job["trigger_at_ts"] + 5.0)
+            self.assertEqual(len(fired), 1)
+            self.assertEqual(fired[0]["status"], "failed")
+            self.assertTrue(fired[0]["last_result"])
+            self.assertIsNotNone(hub_svc)
+
+    def test_kiosk_scenes_renders_custom_card_buttons_and_ws_records_button_id(self) -> None:
+        import asyncio
+        from firmware.ws_protocol import handle_ws_message
+
+        # 1) Verify scenes.js renders custom card_buttons labels and sends button_id in ui_decision
+        scenes_js = (ROOT / "ui_web" / "scenes.js").read_text(encoding="utf-8")
+        self.assertIn("renderDecisionButtons", scenes_js)
+        self.assertIn("data.card_buttons", scenes_js)
+        self.assertIn("payload.button_id", scenes_js)
+        node_bin = _find_node_binary()
+        syntax_check = subprocess.run(
+            [node_bin, "--check", str(ROOT / "ui_web" / "scenes.js")],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(syntax_check.returncode, 0, f"scenes.js syntax error: {syntax_check.stderr}")
+
+        # 2) Verify ws_protocol ui_decision forwards button_id into blackbox_traces.jsonl
+        with tempfile.TemporaryDirectory() as tmp:
+            cal = CalendarSync(Path(tmp))
+            fresh_core = SafetyGatedAgentCore(hid_kb_path=str(Path(tmp) / "missing" / "hid"))
+            with patch.dict(os.environ, {"AURA_MIN_CARD_COOLDOWN_S": "0"}, clear=False), patch.object(hub, "core", fresh_core):
+                reset_kiosk_to_standby(hub.core, hub.state_dict)
+                server, _port = hub.start_http_server(0, calendar=cal)
+                self.addCleanup(server.server_close)
+                self.addCleanup(server.shutdown)
+
+                ctx_res = hub.ACTIVE_BODY_TOOLS.invoke("read_body_context", {"include_memories": False})
+                tid = ctx_res["trace_id"]
+                hub.ACTIVE_BODY_TOOLS.invoke(
+                    "screen_surface",
+                    {
+                        "mode": "ACTION_CARD",
+                        "trace_id": tid,
+                        "title": "自定义按钮卡片",
+                        "reason": "验证自定义文案与 button_id 回写黑盒轨迹。",
+                        "buttons": [
+                            {"id": "btn_custom_go", "label": "立刻去开会", "intent": "accept"},
+                            {"id": "btn_custom_later", "label": "十分钟后再说", "intent": "snooze"},
+                        ],
+                    },
+                )
+                aid = hub.state_dict["approval_id"]
+                self.assertEqual(len(hub.state_dict["card_buttons"]), 2)
+
+                async def _noop(*_args, **_kwargs) -> None:
+                    return None
+
+                asyncio.run(
+                    handle_ws_message(
+                        object(),
+                        {"type": "ui_decision", "decision": "snooze", "approval_id": aid, "button_id": "btn_custom_later"},
+                        core=hub.core,
+                        state_dict=hub.state_dict,
+                        bpu=None,
+                        ocr_reviewer=hub.ocr_reviewer,
+                        director=hub.director,
+                        follow_service=hub.follow_service,
+                        servo_owner=hub.servo_owner,
+                        camera_owner=hub.camera_owner,
+                        voice_client=hub.voice_client,
+                        local_kiosk=lambda _ws: True,
+                        display_proposal=hub._display_proposal,
+                        decide_displayed=hub._decide_displayed,
+                        apply_turntable=hub._apply_turntable_action,
+                        sync_turntable=hub._sync_turntable_state,
+                        sync_character=hub._sync_character_state,
+                        append_history=hub.append_history,
+                        append_memory=hub.append_memory,
+                        broadcast_json=_noop,
+                        broadcast_state=_noop,
+                    )
+                )
+                rec = BlackboxTraceLogger(log_path=Path(tmp) / "blackbox_traces.jsonl").get_trace(tid)
+                self.assertIsNotNone(rec)
+                self.assertEqual(rec["user_feedback"]["feedback"], "snooze")
+                self.assertEqual(rec["user_feedback"]["button_id"], "btn_custom_later")
+
 
 if __name__ == "__main__":
     unittest.main()

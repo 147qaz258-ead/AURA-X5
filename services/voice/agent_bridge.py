@@ -177,10 +177,14 @@ class AgentRouter:
         """Send utterance directly to the board-resident dsh brain via /api/agent/chat (zero silent fallback)."""
         t0 = time.monotonic()
         try:
-            res = self.hub._post_json("/api/agent/chat", {"text": user_text, "source": "voice"}, timeout=timeout)
-            turn = res.get("turn") or {}
-            ok = bool(turn.get("ok"))
-            reply_text = str(turn.get("final_reply") or "").strip()
+            res = self.hub._post_json(
+                "/api/agent/chat",
+                {"text": user_text, "source": "voice", "wait": True},
+                timeout=timeout,
+            )
+            turn = res.get("turn") if isinstance(res.get("turn"), dict) else {}
+            ok = bool(turn.get("ok") if turn else res.get("ok"))
+            reply_text = str(turn.get("final_reply") or res.get("reply") or "").strip()
             err_text = str(turn.get("error") or res.get("error") or "").strip()
             if not ok or not reply_text:
                 msg = f"模型调用未返回有效回复：{err_text or 'empty reply'}"

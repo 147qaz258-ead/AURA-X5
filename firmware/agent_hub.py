@@ -151,7 +151,10 @@ class AgentHubService:
             wake_url=self.dsh_wake_url,
             timeout_s=2.0,
         )
-        return str(res.get("trace_id") or res.get("error") or "")
+        if not isinstance(res, dict) or not res.get("ok"):
+            err = str((res or {}).get("error") if isinstance(res, dict) else res) or "resident_dsh_wakeup_failed"
+            raise RuntimeError(err)
+        return str(res.get("trace_id") or "")
 
     def forward_to_resident_dsh(
         self,
@@ -160,14 +163,16 @@ class AgentHubService:
         source: str,
         payload: Dict[str, Any],
         wait: bool = False,
+        timeout_s: Optional[float] = None,
     ) -> Dict[str, Any]:
+        resolved_timeout = float(timeout_s) if timeout_s is not None else (55.0 if wait else 2.0)
         res = send_dsh_wake_sync(
             signal_type,
             source=source,
             payload=payload,
             wait=wait,
             wake_url=self.dsh_wake_url,
-            timeout_s=12.0 if wait else 2.0,
+            timeout_s=resolved_timeout,
         )
         self.events.emit(
             "resident_dsh",
@@ -177,6 +182,76 @@ class AgentHubService:
             detail={"signal_type": signal_type, "source": source, "result": res},
         )
         return res
+
+    @staticmethod
+    def _extract_reply_from_wake(wake: Dict[str, Any]) -> str:
+        direct = str(wake.get("reply") or "").strip()
+        if direct:
+            return direct
+        for call in reversed(list(wake.get("tool_calls") or [])):
+            if not isinstance(call, dict):
+                continue
+            args = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
+            if call.get("name") == "screen_surface":
+                title = str(args.get("title") or "").strip()
+                reason = str(args.get("reason") or args.get("note") or "").strip()
+                if title and reason:
+                    return f"{title}：{reason}"
+                if title or reason:
+                    return title or reason
+            elif call.get("name") == "sleep_silent":
+                reason = str(args.get("reason") or "").strip()
+                if reason:
+                    return reason
+        return ""
+
+    def run_resident_turn(
+        self,
+        *,
+        signal_type: str,
+        source: str,
+        user_text: str,
+        payload: Dict[str, Any],
+        wait: bool = True,
+    ) -> Dict[str, Any]:
+        t0 = time.perf_counter()
+        wake = self.forward_to_resident_dsh(
+            signal_type,
+            source=source,
+            payload=payload,
+            wait=wait,
+            timeout_s=60.0 if wait else 2.0,
+        )
+        elapsed_ms = int(round((time.perf_counter() - t0) * 1000.0))
+        reply_text = self._extract_reply_from_wake(wake) if wait else ""
+        turn_ok = bool(wake.get("ok")) and (not wait or bool(wake.get("turn_ok", True)))
+        err_text = str(wake.get("turn_error") or wake.get("error") or "").strip()
+        if wait and turn_ok and not reply_text:
+            turn_ok = False
+            err_text = "empty_reply_from_resident_dsh"
+        turn = self.events.record_chat_turn({
+            "id": str(wake.get("trace_id") or "") or f"turn-{int(time.time() * 1000)}",
+            "source": source,
+            "user_text": user_text,
+            "final_reply": reply_text,
+            "ok": turn_ok,
+            "error": err_text,
+            "model_tier": "resident_dsh",
+            "model_name": str(wake.get("model") or wake.get("provider") or "resident_dsh"),
+            "total_ms": int(wake.get("total_ms") or elapsed_ms),
+            "steps": [],
+            "tool_calls": list(wake.get("tool_calls") or []),
+        })
+        out: Dict[str, Any] = {
+            "ok": turn_ok,
+            "delegated_to": "resident_dsh",
+            "wake": wake,
+            "turn": turn,
+            "reply": reply_text,
+        }
+        if err_text:
+            out["error"] = err_text
+        return out
 
     def _on_pairing_code_issued(self, code: str, ttl_seconds: int) -> None:
         self.state_dict["status_banner"] = f"安全配对码：{code[:3]} {code[3:]}（{ttl_seconds // 60} 分钟内有效）"
@@ -557,13 +632,14 @@ class AgentHubHTTP:
                     self._send_json({"ok": False, "error": "text is required"}, 400)
                     return True
                 extra_meta = body.get("meta") if isinstance(body.get("meta"), dict) else {}
-                wake = hub.forward_to_resident_dsh(
-                    "user_chat",
+                res = hub.run_resident_turn(
+                    signal_type="user_chat",
                     source=str(body.get("source") or "console"),
+                    user_text=text,
                     payload={"text": text, "meta": extra_meta},
-                    wait=bool(body.get("wait", False)),
+                    wait=bool(body.get("wait", True)),
                 )
-                self._send_json({"ok": bool(wake.get("ok")), "delegated_to": "resident_dsh", "wake": wake}, 200 if wake.get("ok") else 503)
+                self._send_json(res, 200 if res.get("ok") else 503)
                 return True
 
             if path == "/api/agent/models":
@@ -642,16 +718,21 @@ class AgentHubHTTP:
                 return True
 
             if path == "/api/agent/proactive_pulse":
-                wake = hub.forward_to_resident_dsh(
-                    "proactive_pulse",
-                    source=str(body.get("reason") or "manual_trigger"),
-                    payload={
-                        "context": str(body.get("context") or ""),
-                        "force_speak": bool(body.get("force_speak", True)),
-                    },
-                    wait=bool(body.get("wait", False)),
+                reason = str(body.get("reason") or "manual_trigger")
+                pulse_payload: Dict[str, Any] = {
+                    "context": str(body.get("context") or ""),
+                    "force_speak": bool(body.get("force_speak", True)),
+                }
+                if isinstance(body.get("client_today_events"), list):
+                    pulse_payload["client_today_events"] = body["client_today_events"][:12]
+                res = hub.run_resident_turn(
+                    signal_type="proactive_pulse",
+                    source=reason,
+                    user_text=f"[主动汇报:{reason}] {pulse_payload['context']}".strip(),
+                    payload=pulse_payload,
+                    wait=bool(body.get("wait", True)),
                 )
-                self._send_json({"ok": bool(wake.get("ok")), "delegated_to": "resident_dsh", "wake": wake}, 200 if wake.get("ok") else 503)
+                self._send_json(res, 200 if res.get("ok") else 503)
                 return True
 
             if path == "/api/memory/consolidate":
