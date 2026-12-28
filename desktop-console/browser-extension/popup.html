@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AURA 自动归档</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="sticky-top">
+    <div class="header-row">
+      <div>
+        <span class="eyebrow">AURA · AUTO ARCHIVE</span>
+        <h1>全自动对话归档</h1>
+      </div>
+      <button id="connection-badge" class="conn-badge checking" type="button" title="点击重新检测桌面端连接">
+        <span class="dot"></span>
+        <span id="connection-text">检测桌面端…</span>
+      </button>
+    </div>
+
+    <label class="auto-switch-bar">
+      <span>
+        <strong>后台全自动收录</strong>
+        <small id="auto-status-hint">打开对话或 AI 回复完成后自动加密写入桌面端，无需手动操作</small>
+      </span>
+      <input id="auto-archive" type="checkbox" checked>
+    </label>
+
+    <div id="result" class="feedback-banner" role="status" aria-live="polite" hidden>
+      <span class="feedback-icon" id="result-icon"></span>
+      <span id="result-text"></span>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="section-head">
+        <strong id="conversation-title">未在 AI 对话页</strong>
+        <span id="page-pill" class="pill idle">待机</span>
+      </div>
+      <span id="page-status">打开 ChatGPT、DeepSeek、Gemini 或 Claude 对话后将自动同步</span>
+      <span id="conversation-meta" class="mono"></span>
+      <div id="capture-detail" class="inline-status" hidden></div>
+      <button id="capture" class="secondary compact-btn" type="button" disabled>
+        深度滚屏补全当前长对话（可选）
+      </button>
+    </section>
+
+    <section class="card">
+      <div class="section-head">
+        <strong>最近自动入库回执</strong>
+        <span id="recent-count" class="muted"></span>
+      </div>
+      <div id="recent-list" class="recent-list">
+        <div class="muted">尚无同步记录；打开任意 AI 对话后会自动出现在这里。</div>
+      </div>
+    </section>
+
+    <details class="card advanced-box">
+      <summary>高级选项（历史全站同步 / 自定义标识 / 下载发现）</summary>
+      <div class="advanced-body">
+        <div class="sub-section">
+          <div class="section-head">
+            <strong>历史全站批量同步</strong>
+            <span id="job-badge" class="pill idle">未开始</span>
+          </div>
+          <span id="progress">尚未开始</span>
+          <progress id="job-progress-bar" value="0" max="1" hidden></progress>
+          <button id="start" class="primary compact-btn" type="button">自动同步本站全部历史</button>
+          <div class="job-controls">
+            <button class="secondary" id="pause" type="button">暂停</button>
+            <button class="secondary" id="resume" type="button">继续 / 重试</button>
+            <button class="secondary" id="cancel" type="button">取消</button>
+          </div>
+        </div>
+
+        <div class="sub-section">
+          <label for="account"><strong>自定义账号归属名称（留空则自动隔离）</strong></label>
+          <input id="account" maxlength="40" placeholder="留空自动识别，例如 chatgpt-a1b2c3d4" autocomplete="off">
+          <small>仅在你希望把当前账号归入指定别名时才需填写。</small>
+        </div>
+
+        <div class="sub-section">
+          <strong>AI 网站下载文件发现</strong>
+          <label class="live-toggle"><input type="checkbox" id="download-enabled"><span>监听 AI 网站下载</span></label>
+          <small id="download-status">正在检查授权…</small>
+          <div id="download-list" style="display:grid;gap:6px"></div>
+          <button id="download-clear" class="secondary compact-btn" type="button">清除发现记录</button>
+        </div>
+      </div>
+    </details>
+  </main>
+
+  <script src="popup.js"></script>
+  <script src="download-popup.js"></script>
+</body>
+</html>

@@ -25,6 +25,10 @@ import shutil
 import subprocess
 import threading
 import time
+if __package__:
+    from . import runtime_samples
+else:
+    import runtime_samples
 from typing import Any, Deque
 from urllib.parse import urlparse
 import urllib.request
@@ -235,13 +239,13 @@ class TelemetryCollector:
         self._prev_cpu = cur
         self._last_cpu_ts = now
 
-        def _pct(name: str) -> float:
+        def _pct(name: str) -> float | None:
             if name not in cur or name not in prev:
-                return 0.0
+                return None
             dt = cur[name][0] - prev[name][0]
             di = cur[name][1] - prev[name][1]
             if dt <= 0:
-                return 0.0
+                return None
             return round(max(0.0, min(100.0, 100.0 * (dt - di) / dt)), 1)
 
         total = _pct("cpu")
@@ -399,6 +403,7 @@ class TelemetryCollector:
         return {
             "ok": True,
             "ts": round(time.time(), 3),
+            "samples": runtime_samples.snapshot() if not (state_dict.get("privacy_shield") or state_dict.get("kill_latched")) else {},
             "compute": {
                 "cpu_total_pct": cpu_total,
                 "cpu_cores_pct": cpu_cores,
@@ -419,6 +424,10 @@ class TelemetryCollector:
             },
             "services": services,
             "camera": {
+                "overlay": follow_status.get("overlay"),
+                "pose": follow_status.get("pose"),
+                "processed_frames": follow_status.get("processed_frames"),
+                "detect_ms": follow_status.get("detect_ms"),
                 "stream_path": "/follow/stream",
                 "snapshot_path": "/follow/snapshot.jpg",
                 "mode": follow_status.get("mode"),
@@ -432,7 +441,7 @@ class TelemetryCollector:
                 "user_present": state_dict.get("user_present"),
             },
             "efield": {
-                "online": bool(gesture_st.get("online", services.get("aura-gesture", False))),
+                "online": bool(gesture_st.get("online")),
                 "sensor": "SEN0202 (MGC3130 3D E-Field)",
                 "hand_present": bool(gesture_st.get("hand_present", False)),
                 "x": float(gaze.get("x", 0.5)),
@@ -480,7 +489,7 @@ class TelemetryCollector:
                 "local_memory": local_mem,
                 "offline_ocr_ready": bool(edge_ai.get("offline_ocr_ready", False)),
                 "last_ocr_ms": edge_ai.get("last_ocr_ms"),
-                "last_ocr_preview": edge_ai.get("last_ocr_preview") or "",
+                "last_ocr_preview": "•••" if edge_ai.get("last_ocr_preview") else "",
                 "analyzing": state_dict.get("analyzing") or {},
                 "proactive_pending": pending_cnt,
                 "proactive_total": len(proactive_proposals),

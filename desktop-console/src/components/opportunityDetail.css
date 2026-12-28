@@ -1,0 +1,23 @@
+.opportunity-title-button { text-align: left; border: 0; background: none; color: inherit; font: inherit; padding: 0; cursor: pointer; }
+.opportunity-title-button:hover, .opportunity-title-button:focus-visible { color: var(--accent); text-decoration: underline; }
+.calendar-radar-event { cursor: pointer; }
+.opportunity-detail-modal { display: flex; flex-direction: column; width: min(780px, calc(100vw - 64px)); }
+.opportunity-detail-modal > header, .opportunity-detail-modal > footer { padding: 18px 22px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--divider); }
+.opportunity-detail-modal > header h2 { font-size: 20px; line-height: 1.45; margin: 5px 0 0; }
+.opportunity-detail-modal > footer { border-bottom: 0; border-top: 1px solid var(--divider); flex-wrap: wrap; }
+.opportunity-detail-body { overflow: auto; min-height: 0; padding: 18px 22px; }
+.opportunity-detail-meta { display: flex; flex-wrap: wrap; gap: 10px; color: var(--muted); font-size: 13px; }
+.opportunity-detail-dates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 16px 0 20px; }
+.opportunity-detail-dates > div { background: var(--canvas); border-radius: 8px; padding: 12px; display: grid; gap: 5px; }
+.opportunity-detail-dates span, .opportunity-detail-dates small { font-size: 12px; color: var(--muted); }
+.opportunity-detail-dates strong { font-size: 16px; }
+.opportunity-detail-body section { border-top: 1px solid var(--divider); padding: 12px 0; }
+.opportunity-detail-body h3 { font-size: 14px; margin: 0 0 8px; }
+.opportunity-detail-body p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; font-size: 13px; color: var(--text); margin: 6px 0; }
+.opportunity-detail-value ul { margin: 6px 0 8px; padding-left: 20px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.opportunity-detail-value li { margin: 2px 0; }
+
+.opportunity-detail-source { margin: 10px 0; }
+.opportunity-radar-toolbar .opportunity-toolbar-actions { flex-wrap: wrap; }
+.opportunity-toolbar-actions > select { width: auto; max-width: 150px; min-width: 90px; flex: 0 1 auto; }
+.opportunity-filter-group button { white-space: nowrap; flex-shrink: 0; }

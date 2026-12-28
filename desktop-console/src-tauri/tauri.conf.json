@@ -1,0 +1,62 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "AURA 桌面控制台",
+  "mainBinaryName": "aura-desktop-console",
+  "version": "0.1.0",
+  "identifier": "com.aura.x5.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-desktop-build.ps1",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "AURA 桌面控制台",
+        "width": 1280,
+        "height": 760,
+        "minWidth": 1080,
+        "minHeight": 720,
+        "decorations": true,
+        "resizable": true,
+        "fullscreen": false,
+        "maximized": false,
+        "center": true,
+        "skipTaskbar": false,
+        "shadow": true,
+        "visible": true,
+        "focus": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' asset: data: blob: http: https:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost http: https: ws: wss:; frame-src 'self' http: https:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "resources": {
+      "../radar-engine/pyproject.toml": "radar-engine/pyproject.toml",
+      "../radar-engine/requirements.txt": "radar-engine/requirements.txt",
+      "../radar-engine/radar_engine/": "radar-engine/radar_engine/",
+      "../radar-engine/config/": "radar-engine/config/",
+      "../radar-engine/web/": "radar-engine/web/",
+      "resources/aura-native-host.exe": "aura-native-host.exe",
+      "../browser-extension/": "browser-extension/"
+    },
+    "publisher": "Personal Timeline",
+    "shortDescription": "独立窗口的个人时间记忆应用",
+    "longDescription": "Windows 桌面时间记忆应用，通过独立日历窗口、活动窗口证据和可替换视觉模型帮助用户回忆过去发生的事情。",
+    "category": "Productivity",
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "allowDowngrades": false,
+      "nsis": { "installMode": "currentUser" }
+    }
+  }
+}
+

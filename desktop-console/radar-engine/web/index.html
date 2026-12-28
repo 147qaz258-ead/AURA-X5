@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>机器人机会雷达</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0b1220; --panel:#111c2d; --line:#26364d; --muted:#9aacbf; --text:#e8f0fa; --accent:#65b9ff; --good:#5bd6a2; --warn:#f2c66d; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:radial-gradient(circle at 15% 0%,#162a43 0,transparent 34%),var(--bg); color:var(--text); font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif; }
+    main { max-width:1400px; margin:0 auto; padding:28px 24px 60px; }
+    header { display:flex; justify-content:space-between; align-items:flex-start; gap:20px; margin-bottom:24px; }
+    h1 { font-size:28px; margin:0 0 6px; letter-spacing:.2px; }
+    .sub { color:var(--muted); }
+    button,select,input { font:inherit; color:var(--text); background:#17263a; border:1px solid var(--line); border-radius:9px; padding:10px 12px; }
+    button { cursor:pointer; background:#16436a; border-color:#2b6b9f; font-weight:600; }
+    button:disabled { opacity:.55; cursor:wait; }
+    .toolbar { display:flex; gap:8px; flex-wrap:wrap; }
+    .metrics { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; margin:22px 0; }
+    .metric,.panel,.opportunity { background:linear-gradient(150deg,#15243a,#101a2a); border:1px solid var(--line); border-radius:14px; }
+    .metric { padding:16px; } .metric strong { display:block; font-size:27px; margin-top:5px; } .metric span { color:var(--muted); }
+    .layout { display:grid; grid-template-columns:minmax(0,1fr) 310px; gap:16px; align-items:start; }
+    .panel { padding:16px; } .panel h2 { margin:0 0 14px; font-size:17px; }
+    .filters { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+    #query { min-width:220px; flex:1; }
+    #items { display:grid; gap:10px; }
+    .opportunity { padding:15px; }
+    .op-head { display:flex; justify-content:space-between; gap:12px; align-items:flex-start; }
+    .opportunity h3 { margin:0 0 6px; font-size:16px; }
+    .opportunity p { margin:8px 0; color:#c4d1df; }
+    .meta { color:var(--muted); font-size:12px; display:flex; flex-wrap:wrap; gap:12px; }
+    .chips { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
+    .chip { border:1px solid #334a66; border-radius:999px; padding:3px 8px; color:#b8d9f7; font-size:11px; }
+    .status { white-space:nowrap; border-radius:999px; padding:4px 9px; font-size:11px; border:1px solid var(--line); }
+    .open { color:var(--good); border-color:#286a58; } .closed { color:#f09a9a; border-color:#704040; } .unknown { color:var(--warn); border-color:#756039; }
+    .actions { display:flex; gap:6px; margin-top:10px; }
+    .actions button { padding:6px 9px; font-size:12px; background:#20324a; border-color:#354b65; }
+    .detail-fields { margin-top:10px; border-top:1px solid var(--line); padding-top:8px; }
+    .detail-fields summary { cursor:pointer; color:var(--accent); font-size:12px; }
+    .detail-fields p { margin:8px 0 0; color:#c4d1df; }
+    a { color:var(--accent); text-decoration:none; } a:hover { text-decoration:underline; }
+    .source { padding:10px 0; border-top:1px solid var(--line); } .source:first-of-type { border-top:0; }
+    .source small { display:block; color:var(--muted); margin-top:3px; }
+    .muted { color:var(--muted); } .empty { padding:36px 14px; text-align:center; color:var(--muted); border:1px dashed var(--line); border-radius:12px; }
+    #scanState { color:var(--muted); min-height:22px; margin:8px 0; }
+    @media(max-width:950px){.layout{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @media(max-width:600px){main{padding:18px 12px}header{display:block}.toolbar{margin-top:14px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>机器人机会雷达</h1>
+      <div class="sub">中国大陆机会优先 · 全球线上机会补充 · 赛事 / 黑客松 / 展会 / 路演 / 孵化 / 开源 / 实习</div>
+      <div id="scanState">发现记录默认待人工核验；确认原始公告后再决定是否跟进。</div>
+      <div id="schedulerState" class="sub">自动扫描状态读取中…</div>
+    </div>
+    <div class="toolbar">
+      <button id="scan">立即扫描公开来源</button>
+      <button id="reload">刷新数据</button>
+    </div>
+  </header>
+
+  <section class="metrics">
+    <div class="metric"><span>已注册来源</span><strong id="mSources">—</strong></div>
+    <div class="metric"><span>已扫描发现</span><strong id="mDiscoveries">—</strong></div>
+    <div class="metric"><span>机会候选</span><strong id="mOpportunities">—</strong></div>
+    <div class="metric"><span>待人工核验</span><strong id="mPending">—</strong></div>
+    <div class="metric"><span>启用来源</span><strong id="mEnabled">—</strong></div>
+  </section>
+
+  <div class="layout">
+    <section class="panel">
+      <h2>机会发现</h2>
+      <div class="filters">
+        <input id="query" placeholder="搜索机器人、AI、赛事、展会、孵化…" />
+        <select id="category">
+          <option value="">全部类型</option>
+          <option value="competition">竞赛</option><option value="hackathon">黑客松</option>
+          <option value="expo">展会</option><option value="forum">论坛 / 大会</option>
+          <option value="demo_day">路演 / 展示</option><option value="incubation">孵化 / 投资</option>
+          <option value="industry_challenge">企业命题</option><option value="media_call">作品征集</option>
+          <option value="open_source">开源社区</option><option value="internship">实习 / 招聘</option>
+          <option value="other">其他</option>
+        </select>
+        <select id="deadline">
+          <option value="">全部截止状态</option><option value="open">明确未截止</option>
+          <option value="closed">明确已截止</option><option value="unknown">截止未知</option>
+        </select>
+        <select id="review">
+          <option value="">全部审核状态</option><option value="pending">待核验</option>
+          <option value="accepted">已确认</option><option value="rejected">已排除</option>
+        </select>
+        <select id="participation">
+          <option value="preferred">优先：大陆 / 全球线上 · 中高可信</option>
+          <option value="all">全部（含低可信 / 非大陆线下）</option>
+        </select>
+      </div>
+      <div id="items"><div class="empty">还没有发现记录。先运行一次扫描。</div></div>
+    </section>
+
+    <aside class="panel">
+      <h2>来源健康状态</h2>
+      <div id="sources" class="muted">正在读取来源…</div>
+      <h2 style="margin-top:22px">最近扫描</h2>
+      <div id="scans" class="muted">暂无扫描记录</div>
+    </aside>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const categoryNames = {competition:"竞赛",hackathon:"黑客松",expo:"展会",forum:"论坛 / 大会",demo_day:"路演 / 展示",incubation:"孵化 / 投资",industry_challenge:"企业命题",media_call:"作品征集",open_source:"开源社区",internship:"实习 / 招聘",other:"其他"};
+const statusNames = {open:"明确未截止",closed:"明确已截止",unknown:"截止未知"};
+const fitNames = {mainland:"中国大陆",global_online:"全球线上",overseas_offline:"海外线下",non_mainland_offline:"非大陆线下",needs_verification:"地点 / 形式待核实"};
+const formatNames = {online:"线上",offline:"线下",hybrid:"线上 + 线下",unknown:"形式待核实"};
+const confidenceNames = {high:"高",medium:"中",low:"低"};
+const eventStatusNames = {upcoming:"未开始",past:"已结束",unknown:"日期待确认"};
+function esc(value){return String(value ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+async function get(url){const r=await fetch(url);if(!r.ok)throw new Error(await r.text());return r.json();}
+async function load(){
+  const result = await Promise.all([get("/api/health"),get("/api/sources"),get("/api/opportunities?limit=200"),get("/api/scans?limit=5"),get("/api/scheduler")]);
+  const health=result[0], sources=result[1], items=result[2], scans=result[3], scheduler=result[4];
+  $("mSources").textContent=health.sources;$("mDiscoveries").textContent=health.discoveries;
+  $("mOpportunities").textContent=health.opportunities;$("mPending").textContent=health.pending_review;
+  $("mEnabled").textContent=health.enabled_sources;
+  const nextRun=scheduler.next_run_at?new Date(scheduler.next_run_at).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}):"计算中";
+  $("schedulerState").textContent=scheduler.enabled
+    ?"自动扫描：每 "+Math.round(scheduler.interval_minutes/60)+" 小时 · 下次扫描 "+nextRun+" · "+(scheduler.status||"等待中")
+    :"自动扫描已关闭";
+  if(scheduler.last_error)$("schedulerState").textContent+=" · "+scheduler.last_error;
+  $("sources").innerHTML=sources.map(s=>'<div class="source"><strong>'+esc(s.name)+'</strong><small>'+esc(s.enabled?"启用":"停用")+' · '+esc(s.trust_level)+' · '+esc(s.last_status)+' · '+esc(s.region)+'</small><small><a href="'+esc(s.url)+'" target="_blank" rel="noreferrer">'+esc(new URL(s.url).hostname)+'</a></small></div>').join("");
+  $("scans").innerHTML=scans.length?scans.map(s=>{
+    const failures=s.errors||[];
+    const failureDetails=failures.length?'<details class="detail-fields"><summary>'+failures.length+' 个来源访问失败</summary><p>'+failures.map(e=>esc(e.source)+': '+esc(e.error).replace(/\n/g," ")).join("<br>")+'</p></details>':'';
+    return '<div class="source"><strong>'+esc(s.status)+'</strong><small>'+esc(s.started_at)+' · '+s.source_count+' 个来源 · '+s.discovery_count+' 条发现 · '+s.opportunity_count+' 个候选</small>'+failureDetails+'</div>';
+  }).join(""):"暂无扫描记录";
+  renderItems(items);
+}
+function renderItems(items){
+  const visibleItems=$("participation").value==="all"?items:items.filter(o=>o.confidence!=="low"&&!["overseas_offline","non_mainland_offline"].includes(o.participation_fit));
+  if(!visibleItems.length){$("items").innerHTML='<div class="empty">当前优先范围内没有中高可信机会。切换“全部”可查看低可信、待核实及非大陆线下项目。</div>';return;}
+  $("items").innerHTML=visibleItems.map(o=>{
+    const eligibility=o.eligibility||"原始页面未提取到明确资格要求，需人工核验。";
+    const benefits=o.benefits||"原始页面未提取到明确奖金、孵化或曝光权益，需人工核验。";
+    return '<article class="opportunity"><div class="op-head"><div><h3>'+esc(o.title)+'</h3><div class="meta"><span>'+esc(o.organizer)+'</span><span>'+esc(o.geography)+'</span><span>'+esc(formatNames[o.delivery_format]||o.delivery_format)+'</span><span>可信度：'+esc(confidenceNames[o.confidence]||o.confidence)+'</span></div></div><span class="status '+esc(o.deadline_status)+'">'+esc(statusNames[o.deadline_status]||"未知")+'</span></div><p>'+esc(o.summary)+'</p><div class="meta"><span>类型：'+esc(categoryNames[o.category]||o.category)+'</span><span>活动：'+esc(o.start_date||"待确认")+'</span><span>活动状态：'+esc(eventStatusNames[o.event_status]||"待确认")+'</span><span>报名截止：'+esc(o.deadline||"待确认")+'</span><span>参与适配：'+esc(fitNames[o.participation_fit]||"待核实")+'</span><span>审核：'+esc(o.review_status)+'</span></div><div class="meta"><span>来源：'+esc(o.source_name||o.organizer)+' · '+esc(o.source_trust_level||"")+'</span></div><details class="detail-fields"><summary>查看参赛资格与可获得权益</summary><p><strong>资格：</strong>'+esc(eligibility)+'<br><strong>权益：</strong>'+esc(benefits)+'</p></details><div class="chips">'+(o.tags||[]).slice(0,8).map(t=>'<span class="chip">'+esc(t)+'</span>').join("")+'</div><div class="meta" style="margin-top:10px"><a href="'+esc(o.evidence_url)+'" target="_blank" rel="noreferrer">打开原始证据页面 ↗</a></div><div class="actions"><button data-id="'+esc(o.id)+'" data-status="accepted">确认机会</button><button data-id="'+esc(o.id)+'" data-status="rejected">排除</button><button data-id="'+esc(o.id)+'" data-status="pending">恢复待核验</button></div></article>';
+  }).join("");
+  $("items").querySelectorAll("button[data-id]").forEach(btn=>btn.addEventListener("click",async()=>{
+    const response=await fetch("/api/opportunities/"+btn.dataset.id+"/review",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({status:btn.dataset.status})});
+    if(!response.ok)throw new Error(await response.text());
+    await load();
+    await applyFilters();
+  }));
+}
+async function applyFilters(){
+  const p=new URLSearchParams();
+  if($("query").value.trim())p.set("q",$("query").value.trim());
+  if($("category").value)p.set("category",$("category").value);
+  if($("deadline").value)p.set("deadline_status",$("deadline").value);
+  if($("review").value)p.set("review_status",$("review").value);
+  renderItems(await get("/api/opportunities?"+p.toString()+"&limit=200"));
+}
+$("reload").addEventListener("click",()=>load().catch(e=>$("scanState").textContent=e.message));
+["query","category","deadline","review","participation"].forEach(id=>$(id).addEventListener(id==="query"?"input":"change",()=>applyFilters().catch(e=>$("scanState").textContent=e.message)));
+$("scan").addEventListener("click",async()=>{
+  $("scan").disabled=true;$("scanState").textContent="扫描已提交。正在访问公开页面；无法访问的来源会记录为失败，不会绕过登录或访问限制。";
+  try{
+    const response=await fetch("/api/scans",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+    if(!response.ok){const detail=await response.json().catch(()=>({}));throw new Error(detail.detail||response.statusText);}
+    const started=await response.json();
+    for(let i=0;i<300;i++){
+      await new Promise(resolve=>setTimeout(resolve,2000));
+      const state=await get("/api/scans/"+started.scan_id);
+      $("scanState").textContent="扫描状态："+state.status+" · 发现 "+state.discovery_count+" 条 · 机会候选 "+state.opportunity_count+" 个";
+      if(["completed","partial","failed","skipped"].includes(state.status)){
+        if(state.errors && state.errors.length)$("scanState").textContent+=" · "+state.errors.length+" 个来源不可用/失败";
+        break;
+      }
+    }
+    await load();await applyFilters();
+  }catch(e){$("scanState").textContent="扫描失败："+e.message;}
+  finally{$("scan").disabled=false;}
+});
+load().catch(e=>$("scanState").textContent="API 连接失败："+e.message);
+</script>
+</body>
+</html>

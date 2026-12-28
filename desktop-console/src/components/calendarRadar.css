@@ -1,0 +1,15 @@
+.calendar-radar-markers { display:flex; gap:3px; }
+.calendar-radar-marker { width:6px; height:6px; border-radius:50%; }
+.marker-registration_start { background:var(--registration); }
+.marker-deadline { background:var(--deadline); }
+.marker-waiting { background:var(--waiting); }
+.marker-accepted { background:var(--accepted); }
+.calendar-kind-tag, .calendar-format-tag { display:inline-block; flex:none; font-size:10px; line-height:15px; padding:0 3px; border-radius:3px; font-weight:700; }
+.calendar-format-tag.format-offline { background:#e9dafa; color:#62389b; }
+.calendar-format-tag.format-online { background:#d2eff1; color:#12606b; }
+.calendar-format-tag.format-hybrid { background:#e6e8f9; color:#494d92; }
+.calendar-format-tag.format-unknown { background:#e7e9ed; color:#505965; }
+.calendar-event-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.kind-registration_start, .kind-accepted { color: #176b50; background: #dff3e9; }
+.kind-deadline { color: #8b4800; background: #ffe9bd; }
+.kind-waiting { color: #244c98; background: #dce9ff; }

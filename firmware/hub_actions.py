@@ -56,10 +56,17 @@ def apply_turntable_action(
         if follow_service.mode == "auto":
             follow_service.set_mode("idle")
         director.perform_servo_emote(norm, force=True)
-    elif norm in ("dance", "happy", "nod", "curious", "think", "scan", "greet", "left", "right", "center"):
-        director.perform_servo_emote(norm)
+    elif norm in (
+        "dance", "happy", "nod", "curious", "think", "scan", "greet", "wave",
+        "stretch", "neck_care", "peek", "breathe", "shake", "no", "celebrate",
+        "glance_left", "glance_right", "left", "right", "center",
+    ):
+        director.perform_servo_emote(norm, force=True)
     else:
-        servo_owner.center(source="agent")
+        if hasattr(servo_owner, "glide_to"):
+            servo_owner.center(source="agent", smooth=True)
+        else:
+            servo_owner.center(source="agent")
     sync_turntable()
 
 
@@ -199,26 +206,45 @@ def create_hub_capability_registry(
         if action.get("angle") is not None:
             if follow_service.mode == "auto":
                 servo_owner.preempt_auto(4.0)
-            res = servo_owner.set_angle(
-                float(action["angle"]),
-                source="agent",
-                force=force,
-                reason=reason,
-                actor=actor,
-            )
+            if hasattr(servo_owner, "glide_to"):
+                res = servo_owner.glide_to(
+                    float(action["angle"]),
+                    source="agent",
+                    force=force,
+                    reason=reason,
+                    actor=actor,
+                )
+            else:
+                res = servo_owner.set_angle(
+                    float(action["angle"]),
+                    source="agent",
+                    force=force,
+                    reason=reason,
+                    actor=actor,
+                )
             sync_turntable()
             schedule_coro(broadcast_state())
             return res
         if action.get("delta_deg") is not None:
             if follow_service.mode == "auto":
                 servo_owner.preempt_auto(4.0)
-            res = servo_owner.move_relative(
-                float(action["delta_deg"]),
-                source="agent",
-                force=force,
-                reason=reason,
-                actor=actor,
-            )
+            if hasattr(servo_owner, "glide_to"):
+                res = servo_owner.move_relative(
+                    float(action["delta_deg"]),
+                    source="agent",
+                    force=force,
+                    reason=reason,
+                    actor=actor,
+                    smooth=True,
+                )
+            else:
+                res = servo_owner.move_relative(
+                    float(action["delta_deg"]),
+                    source="agent",
+                    force=force,
+                    reason=reason,
+                    actor=actor,
+                )
             sync_turntable()
             schedule_coro(broadcast_state())
             return res

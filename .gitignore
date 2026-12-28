@@ -1,10 +1,16 @@
-# Python & Node
+# Python & Node & Rust Desktop Build
 __pycache__/
 *.py[cod]
 *.so
 .venv/
 venv/
 node_modules/
+desktop-console/dist/
+desktop-console/.runtime/
+desktop-console/release/
+desktop-console/logs/
+desktop-console/src-tauri/target/
+*.tsbuildinfo
 
 # ROS 2 build artifacts
 ros2_ws/build/
@@ -14,6 +20,8 @@ ros2_ws/log/
 # Secrets & environment variables (NEVER commit)
 .env
 .env.*
+!.env.example
+!desktop-console/.env.example
 *.key
 *.pem
 secrets/
@@ -23,6 +31,8 @@ logs/
 logs/*.jsonl
 logs/*.log
 *.mp4
+!docs/evidence/stage3/aura_x5_stage3_live_demo.mp4
+!docs/evidence/stage3/aura_x5_stage3_showcase.mp4
 *.mov
 *.mkv
 models/*.onnx

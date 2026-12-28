@@ -71,9 +71,10 @@ def ensure_cue_wav(name: str, cache_dir: Path = CACHE_DIR) -> Path:
 class SoundFX:
     """Thread-safe cue player pinned to the ES8326 -> LM386 playback device."""
 
-    def __init__(self, device: str = PLAYBACK_DEVICE, enabled: bool = True):
+    def __init__(self, device: str = PLAYBACK_DEVICE, enabled: bool = True, speaker_gate=None):
         self.device = device
         self.enabled = enabled
+        self._speaker_gate = speaker_gate
         self._lock = threading.Lock()
 
     def play(self, name: str, blocking: bool = False) -> bool:
@@ -83,13 +84,19 @@ class SoundFX:
 
         def _do() -> None:
             with self._lock:
-                subprocess.run(
-                    ["aplay", "-q", "-D", self.device, str(wav)],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=5,
-                    check=False,
-                )
+                if self._speaker_gate is not None:
+                    self._speaker_gate.acquire()
+                try:
+                    subprocess.run(
+                        ["aplay", "-q", "-D", self.device, str(wav)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=5,
+                        check=False,
+                    )
+                finally:
+                    if self._speaker_gate is not None:
+                        self._speaker_gate.release()
 
         if blocking:
             _do()

@@ -97,6 +97,7 @@ class FaceFollowService:
         except Exception as exc:
             print(f"[face-follow] pose pipeline unavailable: {exc}", flush=True)
 
+        self._preview_frames = deque(maxlen=5)
         self._rendered: bytes = b""
         self._rendered_seq = -1
         self._last_seq = -1
@@ -126,6 +127,7 @@ class FaceFollowService:
             self._thread = None
         self.camera.stop()
         with self._lock:
+            self._preview_frames.clear()
             self._rendered = b""
             self._rendered_seq = -1
             self._last_seq = -1
@@ -166,6 +168,8 @@ class FaceFollowService:
     def recenter(self) -> dict:
         with self._lock:
             self.controller.set_angle(90)
+            if hasattr(self.servo, "glide_to"):
+                return self.servo.center(source=OWNER_MANUAL, force=True, smooth=True)
             return self.servo.center(source=OWNER_MANUAL, force=True)
 
     def update_config(self, **kwargs) -> dict:
@@ -259,6 +263,10 @@ class FaceFollowService:
         }
 
     # ---- frame access ----------------------------------------------
+    def preview_jpeg(self, seq: int) -> bytes:
+        with self._lock:
+            return next((jpeg for meta, jpeg in self._preview_frames if meta["seq"] == seq), b"")
+
     def rendered_jpeg(self) -> bytes:
         with self._lock:
             return self._rendered
@@ -349,7 +357,10 @@ class FaceFollowService:
             if now - self._pose_last_move_ts < 1.2:
                 return
             self._pose_last_move_ts = now
-            result = self.servo.set_angle(target, source="pose")
+            if hasattr(self.servo, "glide_to"):
+                result = self.servo.glide_to(target, source="pose", max_speed_deg_s=42.0, reason="pose_track")
+            else:
+                result = self.servo.set_angle(target, source="pose")
             if not result.get("ok"):
                 self._errors += 1
                 self._last_error = f"pose servo: {result.get('error')}"
@@ -402,11 +413,20 @@ class FaceFollowService:
             else:
                 new_angle = self.controller.step(out, width, now=t_detect)
                 if new_angle is not None:
-                    result = self.servo.set_angle(new_angle, source=OWNER_AUTO)
+                    if hasattr(self.servo, "glide_to"):
+                        result = self.servo.glide_to(
+                            new_angle,
+                            source=OWNER_AUTO,
+                            max_speed_deg_s=48.0,
+                            reason="face_follow",
+                        )
+                    else:
+                        result = self.servo.set_angle(new_angle, source=OWNER_AUTO)
                     if not result["ok"]:
                         self._errors += 1
                         self._last_error = f"servo: {result.get('error')}"
 
+            points = []
             # BPU pose pipeline: every Nth frame, full YOLO11-Pose on the raw BGR.
             # Non-fatal by design — a pose failure never affects face-follow.
             if self.pose_pipeline is not None and self.pose_pipeline.available:
@@ -415,10 +435,19 @@ class FaceFollowService:
                     self._pose_seq = 0
                     try:
                         obs = self.pose_pipeline.infer_bgr(bgr)
+                        if obs and obs.get("person_detected"):
+                            points = getattr(self.pose_pipeline, "last_points", [])
                         self._maybe_pose_turntable(obs, t_detect)
                     except Exception as exc:
                         self._errors += 1
                         self._last_error = f"pose: {exc}"
+
+            # Keep references to existing transformed JPEGs, never encode extra frames.
+            if frame.jpeg:
+                meta = {"seq": frame.seq, "width": width, "height": height,
+                        "faces": [face.as_dict() for face in faces], "poses": [points] if points else []}
+                with self._lock:
+                    self._preview_frames.append((meta, frame.jpeg))
 
             # annotate for the dashboard
             try:
@@ -453,6 +482,9 @@ class FaceFollowService:
                 "tracker": self.tracker.status(),
                 "controller": self.controller.status(),
                 "servo": self.servo.status(),
+                # Keep a pose hit visible for two camera frames without mixing frame IDs.
+                "overlay": next((meta for meta, _ in list(self._preview_frames)[-2:] if meta["poses"]),
+                                self._preview_frames[-1][0] if self._preview_frames else None),
                 "processed_frames": self.processed,
                 "detections_total": self.detections_total,
                 "detect_ms": round(self.detect_ms, 1),

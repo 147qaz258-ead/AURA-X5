@@ -139,6 +139,14 @@ class CharacterDirector:
         self._lock = threading.RLock()
         self.servo = servo_owner
         self.voice = voice_client or VoiceControlClient()
+        if self.servo is not None and hasattr(self.servo, "set_motion_callback"):
+            # Only bind default motion->voice VAD blanking if no custom callback is installed (e.g. unit test spy).
+            if getattr(self.servo, "_on_motion_change", None) is None:
+                self.servo.set_motion_callback(
+                    lambda moving, dur: self.voice.post_async(
+                        "/servo_motion", {"moving": moving, "duration_s": round(dur, 2)}
+                    )
+                )
         self.on_change = on_change
         self.on_ui_effect = on_ui_effect
 
@@ -282,7 +290,7 @@ class CharacterDirector:
         force: bool = False,
         reason: str = "director_choreo",
     ) -> None:
-        if self.servo is None or not getattr(self.servo, "available", False):
+        if self.servo is None or not getattr(self.servo, "available", False) or not steps:
             return
         now = time.monotonic()
         total_dur = sum(max(0.0, float(d)) for _, d in steps) + 0.22
@@ -298,17 +306,34 @@ class CharacterDirector:
                 self._servo_priority_until = max(self._servo_priority_until, now + total_dur)
             self._servo_anim_seq += 1
             my_seq = self._servo_anim_seq
+
+        # Preferred path: delegate to ServoController's single lock-step 50Hz monotonic runner
+        # (eliminates competing threads, SD-card trace stalls, and premature preemption expiry).
+        if hasattr(self.servo, "run_trajectory"):
+            self.servo.run_trajectory(
+                steps,
+                source="agent",
+                force=force,
+                reason=reason,
+                actor="character_director",
+            )
+            return
+
         if force and hasattr(self.servo, "preempt_auto"):
             self.servo.preempt_auto(total_dur)
 
         def _worker() -> None:
+            deadline = time.monotonic()
             for angle, delay in steps:
                 with self._lock:
                     if my_seq != self._servo_anim_seq:
                         return
                 self._servo_move(angle, force=force, reason=reason)
                 if delay > 0:
-                    time.sleep(delay)
+                    deadline += float(delay)
+                    rem = deadline - time.monotonic()
+                    if rem > 0:
+                        time.sleep(rem)
 
         threading.Thread(target=_worker, name="servo-choreo", daemon=True).start()
 
@@ -318,6 +343,7 @@ class CharacterDirector:
         *,
         force: bool = False,
         dt: float = 0.02,
+        reason: str = "director_choreo",
     ) -> None:
         """Execute 50Hz cosine ease-in-out S-curve segments `(target_deg, move_s, dwell_s)` from current angle."""
         if self.servo is None or not getattr(self.servo, "available", False) or not segments:
@@ -342,7 +368,7 @@ class CharacterDirector:
                 steps.append((ang, delay))
             cur = target
         if steps:
-            self._run_servo_sequence(steps, force=force)
+            self._run_servo_sequence(steps, force=force, reason=reason)
 
     def _run_smooth_relative_segments(
         self,
@@ -350,6 +376,7 @@ class CharacterDirector:
         *,
         force: bool = True,
         dt: float = 0.02,
+        reason: str = "director_choreo",
     ) -> None:
         """Execute 50Hz cosine ease-in-out S-curve segments `(delta_deg, move_s, dwell_s)` relative to origin.
 
@@ -382,32 +409,41 @@ class CharacterDirector:
                 delay = (float(dwell_s) if is_last else frame_dt)
                 steps.append((ang, delay))
             cur = target
-        self._run_servo_sequence(steps, force=force)
+        self._run_servo_sequence(steps, force=force, reason=reason)
 
     def _run_relative_glance(self, delta_deg: int, *, hold_s: float = 0.16) -> None:
         """Silky 50Hz cosine-eased glance toward `delta_deg` and smooth return to origin."""
-        self._run_smooth_relative_segments([
-            (float(delta_deg), 0.42, float(hold_s)),
-            (0.0, 0.46, 0.0),
-        ])
+        self._run_smooth_relative_segments(
+            [
+                (float(delta_deg), 0.42, float(hold_s)),
+                (0.0, 0.46, 0.0),
+            ],
+            reason=f"gesture_glance({delta_deg:+d}°)",
+        )
 
     def _run_relative_nod_happy(self) -> None:
         """Silky 50Hz happy double-swing approval confirmation around the current servo angle."""
-        self._run_smooth_relative_segments([
-            (+16.0, 0.26, 0.02),
-            (-16.0, 0.32, 0.02),
-            (+10.0, 0.24, 0.02),
-            (0.0, 0.24, 0.0),
-        ])
+        self._run_smooth_relative_segments(
+            [
+                (+16.0, 0.26, 0.02),
+                (-16.0, 0.32, 0.02),
+                (+10.0, 0.24, 0.02),
+                (0.0, 0.24, 0.0),
+            ],
+            reason="gesture_nod_happy",
+        )
 
     def _run_relative_shake(self) -> None:
         """Silky 50Hz left-right head shake for rejecting/deferring a proposal."""
-        self._run_smooth_relative_segments([
-            (-20.0, 0.26, 0.02),
-            (+20.0, 0.34, 0.02),
-            (-12.0, 0.26, 0.02),
-            (0.0, 0.24, 0.0),
-        ])
+        self._run_smooth_relative_segments(
+            [
+                (-20.0, 0.26, 0.02),
+                (+20.0, 0.34, 0.02),
+                (-12.0, 0.26, 0.02),
+                (0.0, 0.24, 0.0),
+            ],
+            reason="gesture_shake",
+        )
 
     def _choreograph_servo(self, state: str) -> None:
         """Passive state transitions using silky 50Hz cosine S-curves (never fights face-follow)."""
@@ -456,6 +492,8 @@ class CharacterDirector:
             "shake": [(-18.0, 0.34, 0.02), (+18.0, 0.46, 0.02), (-12.0, 0.36, 0.02), (0.0, 0.28, 0.0)],
             "no": [(-18.0, 0.34, 0.02), (+18.0, 0.46, 0.02), (-12.0, 0.36, 0.02), (0.0, 0.28, 0.0)],
             "celebrate": [(-20.0, 0.34, 0.02), (+22.0, 0.48, 0.02), (-16.0, 0.42, 0.02), (+16.0, 0.42, 0.02), (-10.0, 0.32, 0.02), (0.0, 0.28, 0.0)],
+            "glance_left": [(-22.0, 0.42, 0.24), (0.0, 0.46, 0.0)],
+            "glance_right": [(+22.0, 0.42, 0.24), (0.0, 0.46, 0.0)],
         }
         absolute_emotes: Dict[str, List[tuple[float, float, float]]] = {
             "scan": [(50.0, 0.85, 0.30), (130.0, 1.35, 0.30), (90.0, 0.80, 0.0)],
@@ -467,10 +505,10 @@ class CharacterDirector:
             "center": [(90.0, 0.56, 0.0)],
         }
         if name in relative_emotes:
-            self._run_smooth_relative_segments(relative_emotes[name], force=force)
+            self._run_smooth_relative_segments(relative_emotes[name], force=force, reason=f"emote:{name}")
             return True
         if name in absolute_emotes:
-            self._run_smooth_absolute_segments(absolute_emotes[name], force=force)
+            self._run_smooth_absolute_segments(absolute_emotes[name], force=force, reason=f"emote:{name}")
             return True
         return False
 
@@ -580,6 +618,12 @@ class CharacterDirector:
         """Ingest any event from voice, gesture, touch or agent subsystems."""
         topic = str(event.get("topic") or "")
         actions: List[Dict[str, Any]] = []
+
+        if __package__:
+            from .runtime_samples import observe
+        else:
+            from runtime_samples import observe
+        observe(event)
 
         if topic == "voice.ready":
             with self._lock:

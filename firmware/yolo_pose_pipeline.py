@@ -127,6 +127,7 @@ class YoloPosePipeline:
                 w, h, self.input_W, self.input_H, self.resize_type
             )
 
+            self.last_points = []
             self.frame_count += 1
             persons = xyxy.shape[0] if xyxy is not None else 0
             if persons == 0:
@@ -146,6 +147,7 @@ class YoloPosePipeline:
                 x, y = float(k_xy[j][0]), float(k_xy[j][1])
                 conf = float(k_sc[j]) if j < len(k_sc) else 0.0
                 norm_kp.append([x / max(w, 1), y / max(h, 1), conf])
+            self.last_points = norm_kp
             obs = self.tracker.analyze_keypoints(norm_kp)
             self.last_observation = obs.to_dict() if obs else None
             return self.last_observation

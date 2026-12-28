@@ -29,22 +29,33 @@ def angle_to_duty(angle_deg: float) -> float:
 class NativePWMBackend:
     """Explicitly commissioned PWM backend; factory injectable for offline tests."""
 
+    _hardware_probe_cache: Optional[bool] = None
+
     def __init__(self, pwm_factory=None):
         self._factory = pwm_factory
         self._pwm = None
         self._lock = RLock()
         self.last_error = None
         self._active = False
+        self._last_duty: Optional[float] = None
+
+    @classmethod
+    def probe_hardware_available(cls) -> bool:
+        if cls._hardware_probe_cache is None:
+            try:
+                cls._hardware_probe_cache = (
+                    Path('/sys/class/pwm/pwmchip0').exists()
+                    and 'RDK X5' in Path('/proc/device-tree/model').read_text(errors='replace')
+                )
+            except OSError:
+                cls._hardware_probe_cache = False
+        return bool(cls._hardware_probe_cache)
 
     @property
     def available(self):
         if self._factory is not None:
             return True
-        try:
-            return (Path('/sys/class/pwm/pwmchip0').exists()
-                    and 'RDK X5' in Path('/proc/device-tree/model').read_text(errors='replace'))
-        except OSError:
-            return False
+        return self.probe_hardware_available()
 
     @property
     def active(self):
@@ -57,6 +68,7 @@ class NativePWMBackend:
                     self._pwm.stop()
                 finally:
                     self._active = False
+                    self._last_duty = None
 
     def set_angle(self, angle):
         with self._lock:
@@ -73,11 +85,16 @@ class NativePWMBackend:
                     self._pwm.ChangeDutyCycle(duty)
                     self._pwm.start(duty)
                     self._active = True
+                    self._last_duty = duty
                 else:
+                    if self._active and self._last_duty is not None and abs(duty - self._last_duty) < 1e-6:
+                        self.last_error = None
+                        return True
                     self._pwm.ChangeDutyCycle(duty)
                     if not self._active:
                         self._pwm.start(duty)
                         self._active = True
+                    self._last_duty = duty
                 self.last_error = None
                 return True
             except Exception as exc:
@@ -89,6 +106,7 @@ class NativePWMBackend:
         with self._lock:
             pwm, self._pwm = self._pwm, None
             self._active = False
+            self._last_duty = None
             if pwm is not None:
                 try:
                     pwm.stop()
@@ -169,6 +187,8 @@ class TurntableController:
     def _send(self, raw_cmd: str) -> bool:
         self.last_command = raw_cmd.strip()
         self.sent_history.append(self.last_command)
+        if len(self.sent_history) > 256:
+            del self.sent_history[:-200]
         self._last_accepted = False
         self._error = None
         if self.backend == 'pwm':
@@ -242,6 +262,12 @@ class TurntableController:
         self._error = None
 
     def status(self) -> TurntableStatus:
+        if self.backend == 'serial':
+            iface_avail = self.is_connected
+        elif self._native is not None:
+            iface_avail = bool(self._native.available)
+        else:
+            iface_avail = NativePWMBackend.probe_hardware_available()
         return TurntableStatus(
             connected=self.is_connected,
             port=self.port,
@@ -249,7 +275,7 @@ class TurntableController:
             last_command=self.last_command,
             backend=self.backend,
             command_accepted=self._last_accepted,
-            interface_available=(self.is_connected if self.backend == 'serial' else NativePWMBackend().available or self.is_connected),
+            interface_available=iface_avail,
             error=self._error,
             output_active=(self._native.active if self.backend == 'pwm' and self._native is not None else False),
         )

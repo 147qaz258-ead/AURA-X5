@@ -68,7 +68,13 @@ class FaceFollowHTTP:
             if self.camera_owner is not None and self.camera_owner.is_blocked():
                 self.send_error(403, "camera blocked by privacy shield or kill switch")
                 return True
-            jpg = svc.rendered_jpeg() or svc.raw_jpeg()
+            from urllib.parse import parse_qs, urlsplit
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            if "frame" in query:
+                seq = query["frame"][0]
+                jpg = svc.preview_jpeg(int(seq)) if seq.isdecimal() and len(seq) <= 18 else b""
+            else:
+                jpg = svc.rendered_jpeg() or svc.raw_jpeg()
             if not jpg:
                 self.send_error(503, "camera standby or no frame yet")
                 return True

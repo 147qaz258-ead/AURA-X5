@@ -137,31 +137,31 @@ class GestureConfig:
     poll_interval_s: float = 0.006
     approach_confirm_frames: int = 3
     leave_confirm_frames: int = 10
-    same_dir_cooldown_s: float = 0.50       # allows quick repeated swipes in the SAME direction
-    opposite_dir_cooldown_s: float = 0.85   # blocks immediate return-stroke while keeping deliberate reverse responsive
-    gesture_cooldown_s: float = 0.50
+    same_dir_cooldown_s: float = 0.65       # allows quick repeated swipes in the SAME direction without double-firing
+    opposite_dir_cooldown_s: float = 1.35   # exceeds 1.04s servo glance-and-return so return-stroke never reverses mid-turn
+    gesture_cooldown_s: float = 0.60
     touch_cooldown_s: float = 0.90
-    touch_suppress_after_flick_s: float = 1.00
+    touch_suppress_after_flick_s: float = 1.15
     position_interval_s: float = 0.14
     airwheel_step_threshold: int = 5  # 32 steps per rotation -> ~56 degrees
     airwheel_reset_s: float = 1.2
     occlusion_warn_s: float = 4.0
     # Episode-based horizontal swipe detector (one gesture per pass, peak-to-current segment)
     enable_trajectory_swipe: bool = True
-    swipe_entry_skip_frames: int = 1        # drop only the single noisiest edge-entry frame
+    swipe_entry_skip_frames: int = 2        # drop initial unstable edge-entry frames
     swipe_window_s: float = 0.60
     swipe_min_duration_s: float = 0.06
-    swipe_max_gap_s: float = 0.22           # gap > 220ms ends current pass and re-arms
+    swipe_max_gap_s: float = 0.24           # gap > 240ms ends current pass and re-arms
     idle_leave_s: float = 0.32              # MGC3130 stops emitting frames when hand leaves -> trigger leave/reset
     swipe_min_samples: int = 4
-    swipe_horiz_min_delta: float = 0.25     # reliable sweep threshold across skewed field
-    swipe_horiz_axis_ratio: float = 0.65    # tolerates ~38 deg physical/EMI electric-field skew
+    swipe_horiz_min_delta: float = 0.28     # reliable sweep threshold across skewed field
+    swipe_horiz_axis_ratio: float = 1.05    # require horizontal displacement to dominate vertical motion (stops diagonal misfires)
     swipe_enable_vertical: bool = False     # disable trajectory up/down so lowering hand never fires flick_down
     swipe_vert_min_delta: float = 0.45
     swipe_vert_axis_ratio: float = 2.0
-    swipe_min_straightness: float = 0.68
-    swipe_min_speed: float = 0.50           # normalized units / second
-    swipe_rearm_idle_s: float = 0.90        # if hand stays in field, require stillness before re-arm
+    swipe_min_straightness: float = 0.70
+    swipe_min_speed: float = 0.55           # normalized units / second
+    swipe_rearm_idle_s: float = 1.25        # if hand stays in field, require stillness past servo glance before re-arm
     enable_airwheel: bool = False           # AirWheel hijacks horizontal arcs and clears swipe trajectory
     enable_gestures: bool = True
     allow_hw_vertical_flick: bool = False   # prevent stray MGC3130 HMM flick_down from resetting page to home
@@ -363,9 +363,17 @@ class GestureService:
             return False
 
         # One-gesture-per-pass lock: after firing once, ignore the rest of the same pass
-        # (including return stroke) until the hand leaves OR pauses past swipe_rearm_idle_s.
+        # (including return stroke) until the hand leaves OR stays still past swipe_rearm_idle_s.
         if self._pass_locked:
-            if (now - self._last_any_flick_ts) >= self.cfg.swipe_rearm_idle_s:
+            ux_chk, uy_chk = self._user_xy(frame)
+            self._traj.append((now, ux_chk, uy_chk, frame.z / 65535.0))
+            cutoff_chk = now - self.cfg.swipe_window_s
+            while self._traj and self._traj[0][0] < cutoff_chk:
+                self._traj.popleft()
+            if (
+                (now - self._last_any_flick_ts) >= self.cfg.swipe_rearm_idle_s
+                and self._recent_motion_span(now, window_s=0.35) < 0.08
+            ):
                 self._pass_locked = False
                 self._traj.clear()
             else:

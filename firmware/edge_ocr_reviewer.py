@@ -13,6 +13,10 @@ import json
 from pathlib import Path
 import threading
 import time
+if __package__:
+    from . import runtime_samples
+else:
+    import runtime_samples
 from typing import Any, Dict, List, Optional
 import numpy as np
 
@@ -89,6 +93,9 @@ class EdgeOCRReviewer:
                         lines.append(txt[:80])
                         if len(lines) >= max_lines:
                             break
+        # Only expose line lengths and a masked initial, even for paired requests.
+        masked = " · ".join((s[0] if len(s) > 3 and "\u4e00" <= s[0] <= "\u9fff" else "") + "•••" for s in lines[:2])
+        runtime_samples.record("ocr", ms, lines=len(lines), preview=masked)
         return lines, ms
 
     def record_frame(self, window_title: str, rgb_hwc: Optional[np.ndarray] = None, fallback_summary: str = "") -> ScreenObservation:

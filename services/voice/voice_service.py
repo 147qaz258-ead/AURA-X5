@@ -33,6 +33,7 @@ from audio_io import (
     VOLUME_MAX,
     VOLUME_MIN,
     AlsaMixer,
+    SpeakerGate,
     ensure_speaker_route,
     persist_alsa_state,
     set_speaker_volume,
@@ -128,14 +129,18 @@ class VoiceService:
         self._tts = None
         self._agent = AgentRouter(system_prompt=self.cfg.system_prompt)
         self._mixer = AlsaMixer()
-        self._sfx = SoundFX(device=PLAYBACK_DEVICE, enabled=self.cfg.sfx)
+        self._speaker_gate = SpeakerGate(self._mixer, volume=self.cfg.volume)
+        self._sfx = SoundFX(device=PLAYBACK_DEVICE, enabled=self.cfg.sfx, speaker_gate=self._speaker_gate)
         self._gain = self.cfg.gain or 6.0
         self._floor_raw = 0.0
         self._vad: Any = None
         self._last_transcript = ""
         self._last_reply = ""
         self._last_energy_ts = 0.0
+        self._last_emitted_energy = -1.0
+        self._last_emitted_mode = ""
         self._convo_hot_until = 0.0
+        self._servo_busy_until = 0.0
 
     # ---------------------------------------------------------------- setup
     def init_backends(self) -> Dict[str, Any]:
@@ -149,6 +154,9 @@ class VoiceService:
 
         self._tts = WhaleTTSEngine(profile=self.cfg.voice_profile, audio_device=PLAYBACK_DEVICE)
         route_info = ensure_speaker_route(self._mixer, volume=self.cfg.volume)
+        self._speaker_gate.set_volume(int(route_info["volume"]))
+        # Mute ES8326 headphone output when idle so LM386 does not amplify codec hiss or rail buzz.
+        self._speaker_gate.mute_now()
 
         if self.cfg.gain is None:
             try:
@@ -213,26 +221,52 @@ class VoiceService:
         prev, self.state = self.state, state
         self.bus.publish("voice.state", {"state": state, "prev": prev, **extra})
 
+    def _is_servo_suppressed(self) -> bool:
+        return time.monotonic() < self._servo_busy_until
+
+    def mark_servo_motion(self, moving: bool, duration_s: float = 0.0) -> None:
+        now = time.monotonic()
+        if moving:
+            span = max(0.35, min(8.0, float(duration_s) if duration_s > 0 else 1.2))
+            self._servo_busy_until = max(self._servo_busy_until, now + span)
+        else:
+            # Keep a short 350ms settle tail after motion stops so motor coast-down never false-triggers VAD.
+            self._servo_busy_until = max(now + 0.35, min(self._servo_busy_until, now + 0.35))
+
     def _emit_energy(self, energy: float, mode: str) -> None:
         now = time.monotonic()
-        if now - self._last_energy_ts < 0.14:
+        val = round(float(energy), 3)
+        # Suppress repetitive idle zero-energy floods (previously spammed 7 HTTP POSTs/sec & bloated logs).
+        if (
+            val < 0.015
+            and self._last_emitted_energy >= 0.0
+            and self._last_emitted_energy < 0.015
+            and mode == self._last_emitted_mode
+        ):
+            return
+        if now - self._last_energy_ts < 0.16 and mode == self._last_emitted_mode and abs(val - self._last_emitted_energy) < 0.04:
             return
         self._last_energy_ts = now
+        self._last_emitted_energy = val
+        self._last_emitted_mode = mode
         self.bus.publish(
             "voice.energy",
-            {"energy": round(float(energy), 3), "mode": mode},
+            {"energy": val, "mode": mode},
             persist=False,
             forward=True,
         )
 
     # ---------------------------------------------------------------- commands
     def set_volume(self, value: int, *, persist: bool = False) -> Dict[str, Any]:
-        res = set_speaker_volume(self._mixer, int(value))
-        clamped = int(res["value"])
+        clamped = self._speaker_gate.set_volume(int(value))
         self.cfg.volume = clamped
         if persist:
+            res = set_speaker_volume(self._mixer, clamped)
             persist_alsa_state()
-        snap = res["snapshot"]
+            self._speaker_gate.mute_now()
+            snap = res["snapshot"]
+        else:
+            snap = self._mixer.snapshot()
         self.bus.publish("voice.volume", {"value": clamped, "snapshot": snap})
         return {"value": clamped, "snapshot": snap}
 
@@ -319,9 +353,15 @@ class VoiceService:
             interrupted = False
             total_played = 0.0
             t_start = time.monotonic()
+            self._speaker_gate.acquire()
 
             if self.cfg.barge_in:
-                monitor = EchoAwareBargeIn(self._interrupt, gain=self._gain, device=CAPTURE_DEVICE)
+                monitor = EchoAwareBargeIn(
+                    self._interrupt,
+                    gain=self._gain,
+                    device=CAPTURE_DEVICE,
+                    is_suppressed=self._is_servo_suppressed,
+                )
                 monitor.start()
 
             try:
@@ -374,6 +414,7 @@ class VoiceService:
             finally:
                 if monitor is not None:
                     monitor.stop()
+                self._speaker_gate.release()
                 self._emit_energy(0.0, "idle")
                 self._set_state("IDLE")
 
@@ -416,6 +457,7 @@ class VoiceService:
             on_level=lambda norm, spk: self._emit_energy(norm, "listening" if spk else "ambient"),
             should_abort=lambda: self._interrupt.is_set() or self._stopping or self.muted,
             idle_timeout_s=8.0 if hot else self.cfg.idle_timeout_s,
+            is_suppressed=self._is_servo_suppressed,
         )
         diag = {
             "floor": round(self._vad.last_floor, 5),
@@ -648,6 +690,12 @@ class VoiceService:
                         self._send(200, {"ok": True, "wake_mode": svc.cfg.wake_mode})
                     else:
                         self._send(400, {"ok": False, "error": "wake_mode must be smart or always"})
+                elif self.path == "/servo_motion":
+                    svc.mark_servo_motion(
+                        moving=bool(payload.get("moving", False)),
+                        duration_s=float(payload.get("duration_s", 0.0) or 0.0),
+                    )
+                    self._send(200, {"ok": True, "suppressed": svc._is_servo_suppressed()})
                 else:
                     self._send(404, {"ok": False, "error": "not_found"})
 

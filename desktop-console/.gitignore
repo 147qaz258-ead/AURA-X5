@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.vite/
+coverage/
+src-tauri/target/
+.runtime/
+src-tauri/gen/
+*.log
+.env
+.env.*
+!.env.example
+.npm-cache/
+*.tsbuildinfo
+.codex-preview/.runtime/
+
+

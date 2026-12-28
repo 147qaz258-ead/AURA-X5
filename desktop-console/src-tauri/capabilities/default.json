@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Personal Timeline main wallpaper capability",
+  "windows": ["main", "wallpaper-*", "widget"],
+  "permissions": ["core:default", "core:window:allow-start-dragging", "core:window:allow-show", "core:window:allow-request-user-attention", "autostart:default", "notification:default"]
+}
+

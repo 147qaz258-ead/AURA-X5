@@ -6,6 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List
 import time
+if __package__:
+    from . import runtime_samples
+else:
+    import runtime_samples
 import numpy as np
 from PIL import Image
 
@@ -71,6 +75,7 @@ class RDKX5BPUService:
         t0 = time.perf_counter()
         raw_out = self.rt.run({self.model_name: {self.input_name: tensor}})
         dt_ms = (time.perf_counter() - t0) * 1000.0
+        runtime_samples.record("detect", round(dt_ms, 2))
         out_map = raw_out[self.model_name]
         first_out = next(iter(out_map.values())).ravel()
         top_idx = int(np.argmax(first_out))

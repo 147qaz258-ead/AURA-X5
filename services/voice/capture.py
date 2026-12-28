@@ -38,24 +38,42 @@ GAIN_MAX = 24.0
 
 
 class DCBlocker:
-    """First-order high-pass filter (~100Hz @ 16kHz) removing INMP441 DC bias and desk rumble."""
+    """2nd-order Butterworth high-pass filter (~160Hz @ 16kHz) removing DC bias, 50Hz/100Hz PWM hum, and desk rumble."""
 
-    def __init__(self, r: float = 0.96):
+    def __init__(self, r: float = 0.96, cutoff_hz: float = 160.0, sample_rate: int = TARGET_RATE):
         self.r = r
-        self.prev_x = 0.0
-        self.prev_y = 0.0
+        self.cutoff_hz = max(40.0, min(400.0, float(cutoff_hz)))
+        self.sample_rate = max(8000, int(sample_rate))
+        w0 = 2.0 * math.pi * self.cutoff_hz / float(self.sample_rate)
+        cos_w0 = math.cos(w0)
+        sin_w0 = math.sin(w0)
+        alpha = sin_w0 / math.sqrt(2.0)  # Q = 0.7071 (Butterworth)
+        a0 = 1.0 + alpha
+        self.b0 = ((1.0 + cos_w0) * 0.5) / a0
+        self.b1 = -(1.0 + cos_w0) / a0
+        self.b2 = self.b0
+        self.a1 = (-2.0 * cos_w0) / a0
+        self.a2 = (1.0 - alpha) / a0
+        # Direct Form II Transposed state
+        self.z1 = 0.0
+        self.z2 = 0.0
 
     def process(self, samples: List[float]) -> tuple[List[float], float]:
-        out = [0.0] * len(samples)
+        n = len(samples)
+        if n == 0:
+            return [], 0.0
+        out = [0.0] * n
         sq_sum = 0.0
-        px, py, r = self.prev_x, self.prev_y, self.r
+        b0, b1, b2, a1, a2 = self.b0, self.b1, self.b2, self.a1, self.a2
+        z1, z2 = self.z1, self.z2
         for i, x in enumerate(samples):
-            y = x - px + r * py
-            px, py = x, y
+            y = b0 * x + z1
+            z1 = b1 * x - a1 * y + z2
+            z2 = b2 * x - a2 * y
             out[i] = y
             sq_sum += y * y
-        self.prev_x, self.prev_y = px, py
-        rms = math.sqrt(sq_sum / max(1, len(samples)))
+        self.z1, self.z2 = z1, z2
+        rms = math.sqrt(sq_sum / float(n))
         return out, rms
 
 
@@ -223,6 +241,7 @@ class StreamingVAD:
         on_level: Optional[Callable[[float, bool], None]] = None,
         should_abort: Optional[Callable[[], bool]] = None,
         idle_timeout_s: Optional[float] = None,
+        is_suppressed: Optional[Callable[[], bool]] = None,
     ) -> bool:
         chunk_ms = 50
         chunk_bytes = ((HW_RATE * chunk_ms) // 1000) * HW_CHANNELS * 4
@@ -291,6 +310,15 @@ class StreamingVAD:
                         pass
 
                 if not speaking:
+                    suppressed = bool(is_suppressed and is_suppressed())
+                    if suppressed:
+                        # Servo is actively moving: freeze floor estimation & suppress false VAD triggers.
+                        onset_streak = 0
+                        pre_roll.clear()
+                        if now - t_start >= timeout_s:
+                            self.last_exit = "idle_timeout"
+                            return False
+                        continue
                     # Only track slow floor changes when audio is quiet.
                     if raw_lvl < floor * 1.8:
                         floor = min(cfg.max_floor_cap, floor * 0.92 + raw_lvl * 0.08)
@@ -416,6 +444,7 @@ class EchoAwareBargeIn:
         window_chunks: int = 24,
         warmup_chunks: int = 5,
         device: str = CAPTURE_DEVICE,
+        is_suppressed: Optional[Callable[[], bool]] = None,
     ):
         self.interrupt_event = interrupt_event
         self.gain = gain
@@ -425,6 +454,7 @@ class EchoAwareBargeIn:
         self.window_chunks = window_chunks
         self.warmup_chunks = warmup_chunks
         self.device = device
+        self.is_suppressed = is_suppressed
         self._stop = False
         self._thread: threading.Thread | None = None
         self._proc: subprocess.Popen | None = None
@@ -471,6 +501,9 @@ class EchoAwareBargeIn:
                 lvl = raw_lvl * self.gain
                 idx += 1
                 self.last_level = lvl
+                if self.is_suppressed and self.is_suppressed():
+                    hot = 0
+                    continue
                 triggered, thresh, hot = evaluate_barge_in_step(
                     lvl,
                     baseline,

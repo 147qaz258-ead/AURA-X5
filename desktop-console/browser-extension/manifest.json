@@ -1,0 +1,54 @@
+{
+  "manifest_version": 3,
+  "name": "AURA AI 对话归档",
+  "description": "将用户授权的 AI 网页对话与生成文件安全归档到本机 AURA。",
+  "version": "0.4.6",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxeuHIyTe2TcRs+KEa3b7qi5glY77yxV5uPQhalwRFA28l3n4Zhfcyz/Cws0nuV2qmjIvwwVaQtEOzTy4F3Kg21PgF+LYq34vDmv8jd9ap6oia/eMQPvlT+ztiXcooSnP9JFVsYDQjqits0sjdMuWtHUFsnYLdt49gr3hCBdrMfdMEd2jvykBe704S+E4213CoklPpidMBe7juiRLwAQxrmfHEHUT4l8Qrzy/z6eMJAUKKFLfBbhCteA+rwlhfb7Y2jT62FDPk6vVqk1PKBtslgKohVs82zF7jw+mxyAh5fZIYGVF8XSMkYBQffAS7C573Y1s46goK/0SppXWM89DpQIDAQAB",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "nativeMessaging",
+    "tabs",
+    "alarms"
+  ],
+  "optional_permissions": [
+    "downloads"
+  ],
+  "host_permissions": [
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*",
+    "https://*.openai.com/*",
+    "https://*.oaiusercontent.com/*",
+    "https://*.oaistatic.com/*",
+    "https://claude.ai/*",
+    "https://chat.deepseek.com/*",
+    "https://gemini.google.com/*",
+    "https://*.googleusercontent.com/*",
+    "https://*.gstatic.com/*"
+  ],
+  "background": {
+    "service_worker": "service-worker.js"
+  },
+  "action": {
+    "default_title": "AURA 对话归档",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://claude.ai/*",
+        "https://chat.deepseek.com/*",
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "content/archive-dom.js",
+        "content/chatgpt-parser.js",
+        "content/multi-provider-parser.js",
+        "content/collect.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

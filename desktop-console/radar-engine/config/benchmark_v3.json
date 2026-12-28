@@ -1,0 +1,116 @@
+{
+  "description": "独立公开公告基准：2026-12-01 从外部官网核验，未用雷达输出选择样本；初始小样本，不能代表全国召回。",
+  "verified_at": "2026-12-01",
+  "events": [
+    {
+      "id": "sztu-2026-embodied",
+      "title": "2026年大湾区具身智能场景开发大赛",
+      "aliases": [
+        "2026大湾区具身智能场景开发大赛",
+        "2026年大湾区具身智能场景开发大赛"
+      ],
+      "region": "广东",
+      "topic": "robot",
+      "url": "https://ai.sztu.edu.cn/info/1048/7021.htm",
+      "publication_date": "2026-11-25",
+      "registration_deadline": "2026-11-30"
+    },
+    {
+      "id": "ercc-16",
+      "title": "2026年第16届中国教育机器人大赛第二轮比赛",
+      "aliases": [
+        "2026年第16届中国教育机器人大赛",
+        "第16届中国教育机器人大赛",
+        "第十六届中国教育机器人大赛"
+      ],
+      "region": "广东",
+      "topic": "robot",
+      "url": "https://www.ercc.org.cn/ercc2026.html",
+      "publication_date": "2026-10-20",
+      "registration_deadline": "2026-11-23"
+    },
+    {
+      "id": "rob-tac-henan-26",
+      "title": "第二十六届全国大学生机器人大赛ROBOTAC河南赛区选拔赛",
+      "aliases": [
+        "第二十六届全国大学生机器人大赛ROBOTAC河南赛区选拔赛"
+      ],
+      "region": "河南",
+      "topic": "robot",
+      "url": "https://www.airobot-edu.com/",
+      "publication_date": null,
+      "registration_deadline": "2026-11-30"
+    },
+    {
+      "id": "scuec-os-2026",
+      "title": "2026年度中南民族大学研究生操作系统开源创新大赛校内赛",
+      "aliases": [
+        "2026年度中南民族大学研究生操作系统开源创新大赛校内赛"
+      ],
+      "region": "湖北",
+      "topic": "open-source",
+      "url": "https://www.scuec.edu.cn/jky/info/1167/5986.htm",
+      "publication_date": "2026-11-09",
+      "registration_deadline": "2026-11-15",
+      "submission_deadline": "2026-12-13"
+    },
+    {
+      "id": "lanqiao-18-software",
+      "title": "第十八届蓝桥杯全国大学生软件和信息技术大赛",
+      "aliases": [
+        "第十八届蓝桥杯全国大学生软件和信息技术大赛",
+        "第十八届蓝桥杯大赛"
+      ],
+      "region": "全国",
+      "topic": "software",
+      "url": "https://www.cupk.edu.cn/szxy/c/2026-11-16/539755.shtml",
+      "publication_date": "2026-11-16",
+      "registration_deadline": "2026-12-18",
+      "note": "仅软件、电子、AI及鸿蒙应用开发等报名赛项；其他赛项时间不同。"
+    },
+    {
+      "id": "better-design-3",
+      "title": "第三届越来越好国际设计大赛",
+      "aliases": [
+        "第三届“越来越好”国际设计大赛",
+        "第三届越来越好国际设计大赛"
+      ],
+      "region": "广东",
+      "topic": "design",
+      "url": "https://www.sz.gov.cn/szzt2010/wgkzl/jcgk/jcygk/zdzcjc/content/post_13016853.html",
+      "publication_date": "2026-10-12",
+      "registration_deadline": null,
+      "submission_deadline": "2026-12-12",
+      "note": "公告给出作品征集截止，不视为独立报名截止。"
+    },
+    {
+      "id": "drobotics-2026",
+      "title": "2026地瓜机器人黑客松",
+      "aliases": [
+        "地瓜机器人黑客松2026",
+        "2026地瓜机器人黑客松",
+        "DDC2026地瓜机器人黑客松"
+      ],
+      "region": "上海",
+      "topic": "hackathon",
+      "url": "https://hackathon.d-robotics.cc/",
+      "publication_date": null,
+      "registration_deadline": "2026-11-30",
+      "submission_deadline": "2026-12-07"
+    },
+    {
+      "id": "geekgame-2026",
+      "title": "GeekGame 2026 北京大学校内赛",
+      "aliases": [
+        "GeekGame 2026",
+        "GeekGame2026北京大学校内赛"
+      ],
+      "region": "北京",
+      "topic": "software",
+      "url": "https://geekgame.pku.edu.cn/",
+      "publication_date": null,
+      "registration_deadline": null,
+      "note": "校内资格限制不影响采集；赛程日期不是报名截止。"
+    }
+  ]
+}

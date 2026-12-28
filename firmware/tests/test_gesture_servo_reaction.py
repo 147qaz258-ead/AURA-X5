@@ -295,6 +295,88 @@ class GestureServoReactionTests(unittest.TestCase):
             self.assertLessEqual(max(diffs), 3.0, f"emote {emote} had coarse jump: {max(diffs)}")
         self.assertEqual(servo.rejected, 0)
 
+    def test_auto_idle_pwm_detach_and_no_trace_storm(self) -> None:
+        stopped_count = 0
+
+        class _CountingTurntable(_FakeTurntable):
+            def stop_output(self) -> None:
+                nonlocal stopped_count
+                stopped_count += 1
+
+        tt = _CountingTurntable()
+        traces: list[dict] = []
+        motions: list[tuple[bool, float]] = []
+        servo = ServoController(
+            tt,
+            idle_detach_s=0.12,
+            on_trace=traces.append,
+            on_motion_change=lambda m, d: motions.append((m, d)),
+        )
+        try:
+            director = CharacterDirector(servo_owner=servo, voice_client=_DummyVoice())
+            director.handle_event({"topic": "input.gesture", "kind": "flick_left"})
+            time.sleep(1.35)
+
+            # 1) All ~40+ 50Hz frames executed smoothly, yet trace callback was NOT spammed 40+ times!
+            self.assertGreaterEqual(len(tt.angles), 25)
+            self.assertLessEqual(len(traces), 4, f"Expected coalesced start/done trace, got {len(traces)}")
+            # 2) Hardware PWM automatically detached after idle_detach_s to silence electrical buzz
+            self.assertFalse(servo.output_active, "PWM should auto-detach after motion settles")
+            self.assertGreaterEqual(stopped_count, 1)
+            self.assertGreaterEqual(servo.auto_detach_count, 1)
+            # 3) Motion callback reported start (True) and completion (False)
+            self.assertTrue(any(m is True for m, _ in motions))
+            self.assertEqual(motions[-1][0], False)
+        finally:
+            servo.close()
+
+    def test_glide_to_eliminates_coarse_jumps_and_auto_detaches(self) -> None:
+        stopped = []
+
+        class _TrackStopTurntable(_FakeTurntable):
+            def stop_output(self) -> None:
+                stopped.append(time.monotonic())
+
+        tt = _TrackStopTurntable()
+        servo = ServoController(tt, idle_detach_s=0.12)
+        try:
+            res = servo.glide_to(115.0, source=OWNER_AUTO, max_speed_deg_s=60.0, reason="face_follow")
+            self.assertTrue(res["ok"])
+            time.sleep(0.85)
+            self.assertAlmostEqual(servo.angle, 115.0, delta=0.25)
+            self.assertGreaterEqual(len(tt.angles), 12)
+            diffs = [abs(b - a) for a, b in zip(tt.angles, tt.angles[1:])]
+            self.assertLessEqual(max(diffs), 2.5, f"glide_to had coarse jump: {max(diffs)}")
+            self.assertFalse(servo.output_active)
+            self.assertGreaterEqual(len(stopped), 1)
+        finally:
+            servo.close()
+
+    def test_dc_blocker_attenuates_50hz_pwm_hum_while_preserving_speech(self) -> None:
+        import math
+        voice_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "services", "voice"))
+        if voice_dir not in sys.path:
+            sys.path.insert(0, voice_dir)
+        from capture import DCBlocker
+
+        sr = 16000
+        # 50Hz electrical hum (0.5s) -> should be attenuated by >18dB (amplitude ratio < 0.12)
+        hum = [math.sin(2.0 * math.pi * 50.0 * i / sr) for i in range(sr // 2)]
+        f_hum = DCBlocker()
+        out_hum, _ = f_hum.process(hum)
+        # Measure steady-state second half
+        hum_in_rms = math.sqrt(sum(x * x for x in hum[sr // 4:]) / (sr // 4))
+        hum_out_rms = math.sqrt(sum(x * x for x in out_hum[sr // 4:]) / (sr // 4))
+        self.assertLess(hum_out_rms / hum_in_rms, 0.12, f"50Hz hum not sufficiently attenuated: {hum_out_rms/hum_in_rms:.3f}")
+
+        # 800Hz speech tone -> should pass nearly untouched (> 0.95)
+        voice = [math.sin(2.0 * math.pi * 800.0 * i / sr) for i in range(sr // 2)]
+        f_voice = DCBlocker()
+        out_voice, _ = f_voice.process(voice)
+        v_in_rms = math.sqrt(sum(x * x for x in voice[sr // 4:]) / (sr // 4))
+        v_out_rms = math.sqrt(sum(x * x for x in out_voice[sr // 4:]) / (sr // 4))
+        self.assertGreater(v_out_rms / v_in_rms, 0.95, f"800Hz speech attenuated too much: {v_out_rms/v_in_rms:.3f}")
+
 
 if __name__ == "__main__":
     unittest.main()

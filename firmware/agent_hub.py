@@ -722,6 +722,16 @@ class AgentHubHTTP:
 
     agent_hub: Optional[AgentHubService] = None
 
+    def log_message(self, format: str, *args: Any) -> None:
+        # Suppress high-frequency routine 200 OK polling/event access logs that bloat SD-card logs.
+        req = str(args[0]) if args else ""
+        code = str(args[1]) if len(args) > 1 else ""
+        if code == "200" and any(
+            p in req for p in ("/api/event ", "/api/status", "/api/agent/overview", "/api/telemetry/live")
+        ):
+            return
+        super().log_message(format, *args)
+
     def end_headers(self) -> None:
         buf = getattr(self, "_headers_buffer", [])
         lowered = [item.lower() for item in buf]

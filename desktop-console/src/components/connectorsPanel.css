@@ -1,0 +1,137 @@
+.connectors-modal {
+  width: min(1160px, calc(100vw - 56px));
+  height: min(820px, calc(100vh - 56px));
+  max-height: calc(100vh - 56px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  background: var(--surface);
+}
+.connectors-header {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--divider);
+}
+.connectors-heading { display: flex; align-items: center; gap: 12px; }
+.connectors-mark {
+  width: 40px; height: 40px; display: grid; place-items: center;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--divider));
+  border-radius: 12px; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+.connectors-heading h2 { margin: 0; color: var(--ink); font-size: 17px; }
+.connectors-heading p { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
+.connectors-icon-btn {
+  width: 34px; height: 34px; display: grid; place-items: center;
+  border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); color: var(--muted); cursor: pointer;
+}
+.connectors-tabs {
+  flex: 0 0 auto; display: flex; gap: 8px; padding: 10px 18px; border-bottom: 1px solid var(--divider); background: var(--canvas);
+}
+.connectors-tabs button {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px;
+  border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); color: var(--muted);
+  font: inherit; font-size: 11px; cursor: pointer;
+}
+.connectors-tabs button.active {
+  border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); font-weight: 700;
+}
+.connectors-feedback {
+  flex: 0 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 8px 18px; color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); font-size: 11px;
+}
+.connectors-feedback.error { color: var(--danger); background: color-mix(in srgb, var(--danger) 9%, var(--surface)); }
+.connectors-feedback button { border: 0; background: transparent; color: inherit; cursor: pointer; }
+.connectors-progress-line { display: inline-flex; align-items: center; gap: 7px; }
+.connectors-progress-line .spin { flex: 0 0 auto; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.connectors-obsidian-layout { min-height: 0; flex: 1; display: grid; grid-template-columns: minmax(240px, 280px) minmax(0, 1fr); }
+.connectors-sidebar { min-height: 0; overflow: auto; padding: 14px; border-right: 1px solid var(--divider); background: var(--canvas); display: flex; flex-direction: column; gap: 12px; }
+.connectors-card {
+  display: grid; gap: 8px; padding: 13px; border: 1px solid var(--divider); border-radius: 10px; background: var(--surface);
+}
+.connectors-card strong { color: var(--ink); font-size: 12px; }
+.connectors-card small { color: var(--muted); font-size: 10px; line-height: 1.5; }
+.connectors-card input, .connectors-card select, .connectors-append-box input, .connectors-append-box textarea {
+  width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--divider); border-radius: 8px;
+  background: var(--canvas); color: var(--ink); font: inherit; font-size: 11px;
+}
+.connectors-primary-btn, .connectors-secondary-btn {
+  min-height: 33px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 0 12px; border: 1px solid var(--divider); border-radius: 8px; font: inherit; font-size: 11px; cursor: pointer;
+  white-space: nowrap; flex-shrink: 0;
+}
+.connectors-primary-btn { border-color: transparent; background: var(--accent); color: #fff; font-weight: 700; }
+.connectors-secondary-btn { background: var(--surface); color: var(--ink); }
+.connectors-list-heading { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink); padding: 0 2px; }
+.connectors-vault-card {
+  display: grid; gap: 8px; padding: 10px; border: 1px solid var(--divider); border-radius: 9px; background: var(--surface);
+}
+.connectors-vault-card.selected { border-color: var(--accent); }
+.connectors-vault-select { border: 0; background: transparent; text-align: left; display: grid; gap: 4px; cursor: pointer; padding: 0; }
+.connectors-vault-select > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.connectors-vault-select strong { color: var(--ink); font-size: 12px; }
+.connectors-vault-select small { color: var(--muted); font-size: 9px; overflow-wrap: anywhere; }
+.conn-status { padding: 2px 6px; border-radius: 99px; font-size: 9px; font-weight: 700; background: var(--canvas); color: var(--muted); }
+.conn-status.running { color: #23865c; background: #23865c14; }
+.conn-status.unavailable { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--surface)); }
+.connectors-vault-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.connectors-vault-actions button {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border: 1px solid var(--divider);
+  border-radius: 6px; background: var(--canvas); color: var(--ink); font-size: 10px; cursor: pointer;
+}
+.connectors-vault-actions button.danger { color: var(--danger); margin-left: auto; }
+.connectors-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 14px; gap: 12px; }
+.connectors-search {
+  flex: 0 0 auto; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 10px;
+  border: 1px solid var(--divider); border-radius: 8px; background: var(--canvas); color: var(--muted);
+}
+.connectors-search input { flex: 1; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 11px; }
+.connectors-obsidian-split { min-height: 0; flex: 1; display: grid; grid-template-columns: minmax(210px, 250px) minmax(0, 1fr); gap: 12px; }
+.connectors-note-list { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 7px; padding-right: 4px; }
+.connectors-note-item {
+  width: 100%; display: grid; gap: 4px; padding: 10px; border: 1px solid var(--divider); border-radius: 9px;
+  text-align: left; background: var(--canvas); color: var(--ink); cursor: pointer;
+}
+.connectors-note-item.selected { border-color: var(--accent); background: var(--surface); }
+.connectors-note-item strong { font-size: 12px; }
+.connectors-note-item small { color: var(--muted); font-size: 9px; }
+.connectors-note-item p { margin: 2px 0; color: var(--muted); font-size: 10px; line-height: 1.45; }
+.connectors-note-meta { display: flex; flex-wrap: wrap; gap: 6px; color: var(--accent); font-size: 9px; }
+.connectors-note-detail { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--divider); border-radius: 10px; background: var(--canvas); }
+.connectors-note-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.connectors-note-header h3 { margin: 0; font-size: 16px; color: var(--ink); }
+.connectors-note-header small { color: var(--muted); font-size: 9px; overflow-wrap: anywhere; }
+.connectors-note-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.connectors-note-chips .chip { padding: 2px 7px; border-radius: 99px; font-size: 10px; background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); }
+.connectors-note-chips .chip.link { background: var(--surface); border: 1px solid var(--divider); color: var(--ink); }
+.connectors-backlinks { padding: 9px 11px; border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); display: grid; gap: 6px; font-size: 10px; }
+.connectors-backlinks > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.connectors-backlinks button { padding: 3px 8px; border: 1px solid var(--divider); border-radius: 6px; background: var(--canvas); color: var(--accent); font-size: 10px; cursor: pointer; }
+.connectors-note-body { margin: 0; padding: 12px; border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); color: var(--ink); font: 11px/1.65 "Segoe UI", "Microsoft YaHei UI", sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+.connectors-append-box { display: grid; gap: 7px; padding: 11px; border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); }
+.connectors-append-box strong { font-size: 11px; color: var(--ink); }
+.connectors-export-pane { min-height: 0; flex: 1; overflow: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; }
+.connectors-card.wide { max-width: 860px; }
+.connectors-export-form { display: grid; grid-template-columns: minmax(0, 1fr) auto 168px auto; gap: 8px; align-items: center; }
+.connectors-export-report { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 8px; background: #23865c14; color: #23865c; font-size: 11px; }
+.connectors-export-report > div { display: grid; gap: 3px; }
+.connectors-export-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--divider); font-size: 11px; }
+.connectors-export-row > div { display: grid; gap: 2px; }
+.connectors-empty { padding: 22px; text-align: center; color: var(--muted); font-size: 11px; }
+
+@media (max-width: 1180px) {
+  .connectors-obsidian-split { grid-template-columns: 1fr; }
+  .connectors-note-list { max-height: 220px; }
+}
+
+@media (max-width: 860px) {
+  .connectors-modal { width: calc(100vw - 12px); height: calc(100vh - 12px); max-height: calc(100vh - 12px); background: #131b31; }
+  .connectors-obsidian-layout { grid-template-columns: 1fr; overflow-y: auto; }
+  .connectors-sidebar { border-right: 0; border-bottom: 1px solid var(--divider); }
+  .connectors-obsidian-split { grid-template-columns: 1fr; }
+  .connectors-export-form { grid-template-columns: 1fr; }
+}

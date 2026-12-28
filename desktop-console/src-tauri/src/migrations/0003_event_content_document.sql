@@ -1,0 +1,1 @@
+ALTER TABLE events ADD COLUMN content_markdown TEXT NOT NULL DEFAULT '';

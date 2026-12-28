@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import threading
 from dataclasses import dataclass
 from typing import Dict, Optional
 
@@ -43,6 +44,7 @@ class AlsaMixer:
 
     def __init__(self, card: int = PLAYBACK_CARD):
         self.card = card
+        self._numid_cache: Dict[str, int] = {}
 
     def _run(self, *args: str) -> str:
         proc = subprocess.run(
@@ -87,13 +89,20 @@ class AlsaMixer:
         lists the full names (`DAC Playback Volume` / `HPVol SPKVol Switch`), so fall back to
         a suffix match instead of hard-coding ids.
         """
+        cached = self._numid_cache.get(control)
+        if cached is not None:
+            return cached
         out = self._run("controls")
         exact = re.search(rf"numid=(\d+),iface=MIXER,name='{re.escape(control)}'", out)
         if exact:
-            return int(exact.group(1))
+            nid = int(exact.group(1))
+            self._numid_cache[control] = nid
+            return nid
         fuzzy = re.search(rf"numid=(\d+),iface=MIXER,name='{re.escape(control)} [A-Za-z ]+'", out)
         if fuzzy:
-            return int(fuzzy.group(1))
+            nid = int(fuzzy.group(1))
+            self._numid_cache[control] = nid
+            return nid
         raise RuntimeError(f"ALSA control {control!r} has no numid on card {self.card}")
 
     def set_enum(self, control: str, index: int) -> None:
@@ -102,11 +111,15 @@ class AlsaMixer:
             raise RuntimeError(f"failed to set enum {control}={index}: {out.strip()[:200]}")
 
     def set_raw_control(self, full_name: str, value: int) -> None:
-        out = self._run("controls")
-        exact = re.search(rf"numid=(\d+),iface=MIXER,name='{re.escape(full_name)}'", out)
-        if not exact:
-            return
-        self._run("cset", f"numid={exact.group(1)}", str(int(value)))
+        nid = self._numid_cache.get(full_name)
+        if nid is None:
+            out = self._run("controls")
+            exact = re.search(rf"numid=(\d+),iface=MIXER,name='{re.escape(full_name)}'", out)
+            if not exact:
+                return
+            nid = int(exact.group(1))
+            self._numid_cache[full_name] = nid
+        self._run("cset", f"numid={nid}", str(int(value)))
 
     def snapshot(self, controls: tuple[str, ...] = ("DAC", "HPL", "HPR")) -> Dict[str, Dict[str, int]]:
         snap: Dict[str, Dict[str, int]] = {}
@@ -129,6 +142,79 @@ def set_speaker_volume(mixer: AlsaMixer, value: int) -> Dict[str, object]:
     for control in ("HPL", "HPR"):
         mixer.set_volume(control, clamped)
     return {"value": clamped, "snapshot": mixer.snapshot()}
+
+
+def set_speaker_idle_mute(mixer: AlsaMixer, muted: bool, volume: int = VOLUME_DEFAULT) -> None:
+    """Soft-mute or restore ES8326 headphone output feeding the external LM386 amplifier.
+
+    Because ES8326 runs with `DAC Ramp Rate = 4`, dropping DAC/HPL/HPR playback volumes to 0
+    when idle silences codec hiss and reduces ground-coupled buzz without audible pops.
+    """
+    target = 0 if muted else max(VOLUME_MIN, min(VOLUME_MAX, int(volume)))
+    for ctl in ("DAC Playback Volume", "HPL Playback Volume", "HPR Playback Volume"):
+        try:
+            mixer.set_raw_control(ctl, target)
+        except Exception:
+            pass
+
+
+class SpeakerGate:
+    """Reference-counted idle-mute gate for the ES8326 -> LM386 speaker chain."""
+
+    def __init__(self, mixer: AlsaMixer, volume: int = VOLUME_DEFAULT, tail_s: float = 0.28):
+        self.mixer = mixer
+        self.volume = max(VOLUME_MIN, min(VOLUME_MAX, int(volume)))
+        self.tail_s = max(0.05, float(tail_s))
+        self._lock = threading.RLock()
+        self._active = 0
+        self._muted = False
+        self._mute_timer: Optional[threading.Timer] = None
+
+    def set_volume(self, volume: int) -> int:
+        with self._lock:
+            self.volume = max(VOLUME_MIN, min(VOLUME_MAX, int(volume)))
+            if not self._muted:
+                set_speaker_idle_mute(self.mixer, False, self.volume)
+            return self.volume
+
+    def mute_now(self) -> None:
+        with self._lock:
+            if self._active > 0:
+                return
+            if self._mute_timer is not None:
+                self._mute_timer.cancel()
+                self._mute_timer = None
+            if not self._muted:
+                set_speaker_idle_mute(self.mixer, True, self.volume)
+                self._muted = True
+
+    def acquire(self) -> None:
+        with self._lock:
+            if self._mute_timer is not None:
+                self._mute_timer.cancel()
+                self._mute_timer = None
+            self._active += 1
+            if self._muted:
+                set_speaker_idle_mute(self.mixer, False, self.volume)
+                self._muted = False
+
+    def release(self) -> None:
+        with self._lock:
+            self._active = max(0, self._active - 1)
+            if self._active == 0:
+                if self._mute_timer is not None:
+                    self._mute_timer.cancel()
+                t = threading.Timer(self.tail_s, self._on_tail_timeout)
+                t.daemon = True
+                self._mute_timer = t
+                t.start()
+
+    def _on_tail_timeout(self) -> None:
+        with self._lock:
+            self._mute_timer = None
+            if self._active == 0 and not self._muted:
+                set_speaker_idle_mute(self.mixer, True, self.volume)
+                self._muted = True
 
 
 def ensure_speaker_route(mixer: AlsaMixer | None = None, volume: int = VOLUME_DEFAULT) -> Dict[str, object]:

@@ -1,0 +1,96 @@
+{
+  "schema_version": 2,
+  "network": {
+    "default_rdk_host": "192.168.18.219",
+    "http_port": 18080,
+    "ws_port": 8765,
+    "dsh_port": 3080
+  },
+  "proposal_ops": [
+    "list",
+    "observe",
+    "edit",
+    "decision",
+    "complete"
+  ],
+  "proposal_statuses": [
+    "pending_approval",
+    "approved",
+    "running_on_board",
+    "executed",
+    "rejected",
+    "failed"
+  ],
+  "actions": {
+    "create_calendar_event": {
+      "capability_id": "cap.calendar.create",
+      "category": "calendar",
+      "executor": "pc",
+      "risk": "write_local",
+      "requires_grant": true,
+      "editable_fields": [
+        "title",
+        "start_at",
+        "end_at",
+        "summary"
+      ]
+    },
+    "dispatch_dsh": {
+      "capability_id": "cap.board.dispatch_dsh",
+      "category": "cloud",
+      "executor": "board",
+      "risk": "external",
+      "requires_grant": false,
+      "editable_fields": [
+        "prompt"
+      ]
+    },
+    "pc_safe_mouse_demo": {
+      "capability_id": "cap.desktop.mouse_demo",
+      "category": "desktop",
+      "executor": "pc",
+      "risk": "hardware_control",
+      "requires_grant": true,
+      "editable_fields": [
+        "reason"
+      ]
+    },
+    "pc_mouse_click": {
+      "capability_id": "cap.desktop.mouse_click",
+      "category": "desktop",
+      "executor": "pc",
+      "risk": "hardware_control",
+      "requires_grant": true,
+      "editable_fields": []
+    },
+    "copy_clipboard": {
+      "capability_id": "cap.desktop.clipboard",
+      "category": "desktop",
+      "executor": "pc",
+      "risk": "write_local",
+      "requires_grant": true,
+      "editable_fields": [
+        "clipboard_text"
+      ]
+    },
+    "notify_only": {
+      "capability_id": "cap.device.notify",
+      "category": "hardware",
+      "executor": "none",
+      "risk": "read",
+      "requires_grant": false,
+      "editable_fields": []
+    }
+  },
+  "guardrails": {
+    "max_lines": {
+      "apps/desktop-console/src-tauri/src/db.rs": 1800,
+      "apps/desktop-console/src-tauri/src/commands.rs": 700,
+      "aura_x5/firmware/hdmi_server.py": 550
+    },
+    "official_calendar_writer": "apps/desktop-console/src-tauri/src/db.rs",
+    "deprecated_calendar_stores": [
+      "aura_x5/host/calendar_bridge.py"
+    ]
+  }
+}

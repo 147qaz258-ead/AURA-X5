@@ -1,0 +1,96 @@
+.day-panel {
+  --panel-width: 520px;
+  width: var(--panel-width);
+  flex-basis: var(--panel-width);
+  max-width: 46vw;
+  border-radius: 12px;
+  box-shadow: 0 8px 26px rgba(16,38,63,.10);
+}
+.panel-scroll { padding: 16px 24px 24px; }
+.day-panel .panel-footer { padding: 12px 20px 16px; }
+
+.opportunity-radar-panel { padding: 10px 18px 12px; }
+.opportunity-radar-header { display: none; }
+.opportunity-radar-toolbar {
+  min-height: 46px;
+  padding: 0 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border-bottom: 1px solid var(--divider);
+}
+.opportunity-filter-group { flex-wrap: nowrap; gap: 2px; }
+.opportunity-filter-group button { height: 30px; padding: 0 9px; font-size: 10.5px; }
+.opportunity-toolbar-actions { min-width: 0; display: flex; align-items: center; gap: 9px; }
+.radar-auto-status { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; color: #7cd8b7; font-size: 10px; white-space: nowrap; }
+.radar-auto-status i { width: 7px; height: 7px; border-radius: 50%; background: #2b9a60; }
+.opportunity-search { width: min(270px, 20vw); height: 32px; }
+.radar-refresh-button { width: 32px; height: 32px; justify-content: center; padding: 0; }
+.radar-compact-toggle { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; color: var(--muted); font-size: 10px; white-space: nowrap; }
+.radar-compact-toggle input { margin: 0; accent-color: var(--ink); }
+.opportunity-radar-count { height: 27px; display: flex; align-items: center; color: var(--muted); font-size: 10px; }
+.opportunity-radar-list { display: flex; flex-direction: column; gap: 0; padding: 0 2px 10px 0; }
+.opportunity-card { border: 0; border-bottom: 1px solid var(--divider); border-radius: 0; background: transparent; box-shadow: none; }
+.opportunity-card-main {
+  padding: 10px 8px;
+  display: grid;
+  grid-template-columns: minmax(220px, 1.25fr) minmax(190px, 1fr) minmax(270px, 1.25fr) minmax(185px, auto);
+  align-items: center;
+  gap: 12px;
+}
+.opportunity-card-heading { grid-column: 1; grid-row: 1; align-items: center; }
+.opportunity-card-title h3 { font-size: 13px; line-height: 1.35; }
+.opportunity-card-title .opportunity-card-meta { margin-top: 3px; }
+.opportunity-lifecycle { display: inline-flex; align-items: center; padding: 1px 5px; border: 1px solid var(--divider); border-radius: 5px; color: var(--muted); background: var(--canvas); font-size: 9px; white-space: nowrap; }
+.opportunity-lifecycle.lifecycle-registration_open { color: #7cd8b7; border-color: var(--divider); background: #183c39; }
+.opportunity-lifecycle.lifecycle-registration_not_started, .opportunity-lifecycle.lifecycle-awaiting_result { color: var(--accent); border-color: var(--divider); background: var(--canvas); }
+.opportunity-lifecycle.lifecycle-registration_closed, .opportunity-lifecycle.lifecycle-ended { color: var(--anchor); border-color: var(--divider); background: var(--anchor-bg); }
+.opportunity-quality-details { position: relative; display: inline-flex; align-items: center; }
+.opportunity-quality-details > summary { cursor: pointer; list-style: none; border: 1px solid var(--divider); border-radius: 5px; padding: 1px 5px; color: var(--muted); background: var(--canvas); font-size: 9px; white-space: nowrap; }
+.opportunity-quality-details > summary::-webkit-details-marker { display: none; }
+.opportunity-quality-details > summary.quality-complete { color: #7cd8b7; border-color: var(--divider); background: #183c39; }
+.opportunity-quality-details > summary.quality-good { color: var(--accent); border-color: var(--divider); background: var(--canvas); }
+.opportunity-quality-details > summary.quality-partial { color: var(--anchor); border-color: var(--divider); background: var(--anchor-bg); }
+.opportunity-quality-details > summary.quality-weak { color: var(--muted); border-color: var(--divider); background: var(--canvas); }
+.opportunity-quality-popover { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; width: 270px; max-height: 260px; overflow: auto; padding: 10px 12px; border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); box-shadow: 0 8px 24px rgba(16,38,63,.14); color: var(--ink); font-size: 10px; line-height: 1.5; }
+.opportunity-quality-popover ul { margin: 6px 0; padding-left: 16px; color: var(--muted); }
+.opportunity-quality-popover p { margin: 6px 0 0; color: var(--muted); font-size: 9px; }
+.opportunity-summary { display: none; }
+.opportunity-card-meta[aria-label="地点与参与条件"] { grid-column: 2; grid-row: 1; margin: 0; gap: 5px 8px; font-size: 10px; }
+.opportunity-format { padding: 3px 6px; font-size: 9px; }
+.opportunity-dates { grid-column: 3; grid-row: 1; margin: 0; padding: 0; border: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.opportunity-date-item { gap: 3px; }
+.opportunity-date-item span { font-size: 9px; }
+.opportunity-date-item strong { font-size: 10px; }
+.opportunity-card-footer { grid-column: 4; grid-row: 1; flex-direction: column; align-items: flex-end; gap: 6px; padding: 0; }
+.application-status-control { gap: 0; }
+.application-status-control > span { display: none; }
+.application-status-control select { max-width: 180px; height: 27px; }
+.opportunity-actions { gap: 5px; }
+.opportunity-link, .opportunity-calendar-button { height: 27px; }
+.opportunity-inline-message { grid-column: 1 / -1; margin: 0; }
+.opportunity-radar-empty { min-height: 120px; }
+/* Calendar stays at full width even when date details are opened. */
+.day-panel-slot { position: absolute; z-index: 5; top: 10px; bottom: 10px; right: 12px; max-width: 52%; }
+.day-panel-slot > .day-panel { height: 100%; max-width: 100%; }
+.opportunity-card-title h3 { font-size: 14px; }
+.opportunity-date-item strong { font-size: 12px; }
+.opportunity-date-item span { font-size: 10px; }
+.opportunity-card-meta[aria-label="地点与参与条件"] { font-size: 11px; }
+.opportunity-summary { display: block; grid-column: 1 / 4; grid-row: 2; margin: 0; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.opportunity-card-main:has(.opportunity-summary) { row-gap: 4px; }
+
+
+@media (max-width: 1365px) {
+  .day-panel { --panel-width: 440px; max-width: 44vw; }
+  .opportunity-card-main { grid-template-columns: minmax(190px, 1.1fr) minmax(160px, .9fr) minmax(240px, 1.2fr) minmax(170px, auto); gap: 8px; }
+}
+@media (max-width: 1079px) {
+  .opportunity-radar-toolbar { align-items: flex-start; flex-direction: column; }
+  .opportunity-toolbar-actions { width: 100%; flex-wrap: wrap; }
+  .opportunity-search { width: min(100%, 360px); }
+  .opportunity-card-main { grid-template-columns: 1fr; gap: 8px; }
+  .opportunity-card-heading, .opportunity-card-meta[aria-label="地点与参与条件"], .opportunity-dates, .opportunity-card-footer { grid-column: 1; grid-row: auto; }
+  .opportunity-card-footer { flex-direction: row; align-items: center; justify-content: space-between; }
+}
