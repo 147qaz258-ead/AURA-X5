@@ -343,17 +343,59 @@ class AgentEventStream:
             return self._seq
 
     def active_workers_snapshot(self) -> Dict[str, Any]:
-        """Summarize each agent station's latest real activity for the Playground top-down map."""
+        """Summarize each board station's latest real activity for the white-box spatial map."""
         with self._lock:
             events = list(self._events)
         now = time.time()
         stations: Dict[str, Dict[str, Any]] = {
-            "orchestrator": {"id": "orchestrator", "label": "AURA 对话中枢", "state": "idle", "last_summary": "等待交互", "last_ts": 0.0, "detail": {}},
-            "memory_agent": {"id": "memory_agent", "label": "记忆工坊", "state": "idle", "last_summary": "等待输入", "last_ts": 0.0, "detail": {}},
-            "worker_llm": {"id": "worker_llm", "label": "大模型/电脑车间", "state": "idle", "last_summary": "待命", "last_ts": 0.0, "detail": {}},
-            "camera_controller": {"id": "camera_controller", "label": "视觉感知眼", "state": "idle", "last_summary": "休眠省电（智能体按需唤醒）", "last_ts": 0.0, "detail": {}},
-            "servo_controller": {"id": "servo_controller", "label": "舵机与朝向云台", "state": "idle", "last_summary": "静止待命", "last_ts": 0.0, "detail": {}},
-            "scheduler": {"id": "scheduler", "label": "自唤醒钟楼", "state": "idle", "last_summary": "暂无定时唤醒", "last_ts": 0.0, "detail": {}},
+            "resident_dsh": {
+                "id": "resident_dsh",
+                "label": "常驻中心大脑 (dsh)",
+                "state": "idle",
+                "last_summary": "等待信号唤醒",
+                "last_ts": 0.0,
+                "detail": {},
+            },
+            "system1_gate": {
+                "id": "system1_gate",
+                "label": "端侧看屏快筛 (System 1)",
+                "state": "idle",
+                "last_summary": "未开启（直通中心大脑）",
+                "last_ts": 0.0,
+                "detail": {},
+            },
+            "memory_agent": {
+                "id": "memory_agent",
+                "label": "记忆工坊",
+                "state": "idle",
+                "last_summary": "等待输入",
+                "last_ts": 0.0,
+                "detail": {},
+            },
+            "camera_controller": {
+                "id": "camera_controller",
+                "label": "视觉感知眼",
+                "state": "idle",
+                "last_summary": "休眠省电（智能体按需唤醒）",
+                "last_ts": 0.0,
+                "detail": {},
+            },
+            "servo_controller": {
+                "id": "servo_controller",
+                "label": "舵机与朝向云台",
+                "state": "idle",
+                "last_summary": "静止待命",
+                "last_ts": 0.0,
+                "detail": {},
+            },
+            "scheduler": {
+                "id": "scheduler",
+                "label": "自唤醒钟楼",
+                "state": "idle",
+                "last_summary": "暂无定时唤醒",
+                "last_ts": 0.0,
+                "detail": {},
+            },
         }
         dynamic_agents: Dict[str, Dict[str, Any]] = {}
         for ev in events:
@@ -391,7 +433,7 @@ class WakeupJob:
     trigger_at_ts: float
     trigger_at_iso: str
     created_at_iso: str
-    created_by: str = "orchestrator"
+    created_by: str = "resident_dsh"
     repeat_interval_s: int = 0
     status: str = "scheduled"  # scheduled | fired | cancelled | failed
     last_result: str = ""
@@ -466,7 +508,7 @@ class WakeupScheduler:
         after_seconds: Optional[float] = None,
         trigger_at: Optional[str] = None,
         context: str = "",
-        created_by: str = "orchestrator",
+        created_by: str = "resident_dsh",
         repeat_interval_s: int = 0,
     ) -> Dict[str, Any]:
         clean_goal = str(goal or "").strip()

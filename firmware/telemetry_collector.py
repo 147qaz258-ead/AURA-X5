@@ -6,7 +6,9 @@ dashboard can poll `/api/telemetry/live` at 3-4 Hz smoothly:
   - CPU clock frequency from cpufreq sysfs
   - BPU utilization (`ratio`) and frequency (`devfreq`) from `/sys/devices/system/bpu/bpu0`
   - SoC temperature, RAM (`/proc/meminfo`), Disk (`/`)
-  - Cached 6-service systemd liveness (refreshed every 3s)
+  - Cached board services liveness (refreshed every 3s)
+  - Cached resident `dsh` central brain health (`127.0.0.1:3081/health`, refreshed every 2s)
+  - Optional System 1 screen fast-filter health (`127.0.0.1:18083/health`, gently marked disabled if off)
   - Cached local-memory stats (`127.0.0.1:18082/health`, refreshed every 2s)
   - Real-time voice service status & 24-band FFT audio spectrum (`127.0.0.1:18081/status`)
   - SEN0202 MGC3130 3D electric-field trail & recent gesture events ring buffer
@@ -17,14 +19,24 @@ from __future__ import annotations
 from collections import deque
 import glob
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import threading
 import time
 from typing import Any, Deque
+from urllib.parse import urlparse
 import urllib.request
 
+if __package__:
+    from .agent_telemetry import load_secret
+else:
+    from agent_telemetry import load_secret
+
+
+DEFAULT_DSH_HEALTH_URL = "http://127.0.0.1:3081/health"
+DEFAULT_SYSTEM1_HEALTH_URL = "http://127.0.0.1:18083/health"
 
 SERVICE_UNITS = (
     "aura-x5-hdmi",
@@ -34,6 +46,28 @@ SERVICE_UNITS = (
     "aura-voice",
     "aura-gesture",
 )
+
+
+def _derive_dsh_health_endpoint(dsh_wake_url: str | None = None) -> tuple[str, int]:
+    raw = str(dsh_wake_url or os.environ.get("AURA_DSH_WAKE_URL") or "").strip()
+    if raw:
+        parsed = urlparse(raw)
+        if parsed.scheme == "http" and parsed.hostname:
+            port = int(parsed.port or 3081)
+            return f"http://{parsed.hostname}:{port}/health", port
+    raw_port = str(os.environ.get("AURA_DSH_WAKE_PORT") or "3081").strip()
+    try:
+        port = int(raw_port)
+    except ValueError:
+        port = 3081
+    return f"http://127.0.0.1:{port}/health", port
+
+
+def _resolve_system1_health_endpoint(system1_health_url: str | None = None) -> tuple[str, int]:
+    raw = str(system1_health_url or os.environ.get("AURA_SYSTEM1_HEALTH_URL") or DEFAULT_SYSTEM1_HEALTH_URL).strip()
+    parsed = urlparse(raw)
+    port = int(parsed.port or 18083) if parsed.scheme in ("http", "https") and parsed.hostname else 18083
+    return raw or DEFAULT_SYSTEM1_HEALTH_URL, port
 
 
 def _read_proc_stat() -> dict[str, tuple[int, int]]:
@@ -119,8 +153,15 @@ def _http_get_json(url: str, timeout: float = 0.6) -> dict[str, Any] | None:
 class TelemetryCollector:
     """Thread-safe real-time telemetry aggregator for the AURA-X5 live dashboard."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        dsh_wake_url: str | None = None,
+        system1_health_url: str | None = None,
+    ) -> None:
         self._lock = threading.Lock()
+        self._dsh_health_url, self._dsh_port = _derive_dsh_health_endpoint(dsh_wake_url)
+        self._system1_health_url, self._system1_port = _resolve_system1_health_endpoint(system1_health_url)
         self._prev_cpu = _read_proc_stat()
         self._last_cpu_ts = time.monotonic()
         self._cpu_total_pct = 0.0
@@ -128,6 +169,13 @@ class TelemetryCollector:
 
         self._services_cache: dict[str, bool] = {}
         self._services_ts = 0.0
+        self._dsh_status = "stopped"
+
+        self._dsh_health_cache: dict[str, Any] = {}
+        self._dsh_health_ts = 0.0
+
+        self._system1_cache: dict[str, Any] = {}
+        self._system1_ts = 0.0
 
         self._local_mem_cache: dict[str, Any] = {}
         self._local_mem_ts = 0.0
@@ -202,34 +250,75 @@ class TelemetryCollector:
         self._cpu_cores_pct = cores
         return total, cores
 
-    def _probe_dsh_status(self, port: int = 3080, service_active: bool = False) -> str:
-        """Distinguish LAN-reachable DSH (:3080), loopback-only binding, and stopped state."""
-        import socket
+    def sample_resident_dsh(self, *, service_active: bool = False, force: bool = False) -> dict[str, Any]:
+        """Probe board-resident `dsh` loopback health endpoint (:3081/health)."""
+        now = time.monotonic()
+        if not force and self._dsh_health_cache and (now - self._dsh_health_ts) < 2.0:
+            return dict(self._dsh_health_cache)
+        data = _http_get_json(self._dsh_health_url, timeout=0.5)
+        env_provider = load_secret("AURA_LLM_PROVIDER", "")
+        env_model = load_secret("AURA_LLM_MODEL", "")
+        if isinstance(data, dict) and data.get("ok") and data.get("resident", True):
+            port = int(data.get("wake_port") or self._dsh_port)
+            tools = [str(t) for t in (data.get("tools") or []) if isinstance(t, str)]
+            snap: dict[str, Any] = {
+                "ok": True,
+                "online": True,
+                "resident": True,
+                "status": "resident_ready",
+                "port": port,
+                "agent_id": str(data.get("agent_id") or "aura-board-brain-main"),
+                "body_base_url": str(data.get("body_base_url") or "http://127.0.0.1:18080"),
+                "provider": str(data.get("provider") or env_provider),
+                "model": str(data.get("model") or env_model),
+                "tools": tools,
+            }
+        else:
+            snap = {
+                "ok": False,
+                "online": False,
+                "resident": False,
+                "status": "starting" if service_active else "stopped",
+                "port": self._dsh_port,
+                "agent_id": "",
+                "body_base_url": "http://127.0.0.1:18080",
+                "provider": env_provider,
+                "model": env_model,
+                "tools": [],
+            }
+        self._dsh_status = str(snap["status"])
+        self._dsh_health_cache = snap
+        self._dsh_health_ts = now
+        return dict(snap)
 
-        def _tcp_open(host: str) -> bool:
-            try:
-                with socket.create_connection((host, port), timeout=0.18):
-                    return True
-            except OSError:
-                return False
-
-        # Detect non-loopback LAN IP of this board
-        lan_ip = ""
-        try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            try:
-                s.connect(("10.255.255.255", 1))
-                lan_ip = str(s.getsockname()[0])
-            finally:
-                s.close()
-        except OSError:
-            lan_ip = ""
-
-        if lan_ip and not lan_ip.startswith("127.") and _tcp_open(lan_ip):
-            return "lan_ready"
-        if _tcp_open("127.0.0.1"):
-            return "local_only"
-        return "starting" if service_active else "stopped"
+    def sample_system1_gate(self, *, force: bool = False) -> dict[str, Any]:
+        """Probe optional System 1 screen fast-filter (:18083/health). Quietly marks disabled if absent."""
+        now = time.monotonic()
+        if not force and self._system1_cache and (now - self._system1_ts) < 2.0:
+            return dict(self._system1_cache)
+        data = _http_get_json(self._system1_health_url, timeout=0.4)
+        if isinstance(data, dict) and data.get("ok"):
+            snap: dict[str, Any] = {
+                **data,
+                "ok": True,
+                "enabled": True,
+                "online": True,
+                "status": str(data.get("status") or "ready"),
+                "port": int(data.get("port") or self._system1_port),
+                "label": str(data.get("label") or "端侧看屏快筛就绪"),
+            }
+        else:
+            snap = {
+                "ok": False,
+                "enabled": False,
+                "online": False,
+                "status": "disabled",
+                "port": self._system1_port,
+                "label": "未开启（直通中心大脑）",
+            }
+        self._system1_cache = snap
+        self._system1_ts = now
+        return dict(snap)
 
     def _sample_services(self) -> dict[str, bool]:
         now = time.monotonic()
@@ -249,9 +338,9 @@ class TelemetryCollector:
         except Exception:
             for unit in SERVICE_UNITS:
                 out[unit] = False
-        self._dsh_status = self._probe_dsh_status(3080, service_active=out.get("aura-dsh", False))
-        # Only report aura-dsh online if LAN port 3080 is actually reachable, avoiding green-vs-offline contradiction
-        out["aura-dsh"] = self._dsh_status == "lan_ready"
+        dsh_health = self.sample_resident_dsh(service_active=out.get("aura-dsh", False), force=True)
+        # Ground-truth liveness from resident dsh :3081/health (never stale :3080).
+        out["aura-dsh"] = bool(dsh_health.get("online"))
         self._services_cache = out
         self._services_ts = now
         return dict(out)
@@ -294,6 +383,8 @@ class TelemetryCollector:
         bpu_hw = _read_bpu_hw()
         du = shutil.disk_usage("/")
         services = self._sample_services()
+        dsh_health = self.sample_resident_dsh()
+        system1_health = self.sample_system1_gate()
         local_mem = self._sample_local_memory()
         voice_live = self._sample_voice_status()
 
@@ -393,9 +484,11 @@ class TelemetryCollector:
                 "analyzing": state_dict.get("analyzing") or {},
                 "proactive_pending": pending_cnt,
                 "proactive_total": len(proactive_proposals),
-                "dsh_port": 3080,
-                "dsh_active": bool(services.get("aura-dsh", False)),
-                "dsh_status": getattr(self, "_dsh_status", "lan_ready" if services.get("aura-dsh") else "stopped"),
+                "dsh_port": int(dsh_health.get("port") or self._dsh_port),
+                "dsh_active": bool(dsh_health.get("online")),
+                "dsh_status": str(dsh_health.get("status") or self._dsh_status),
+                "resident_dsh": dsh_health,
+                "system1_gate": system1_health,
                 "privacy_shield": bool(state_dict.get("privacy_shield", False)),
                 "kill_latched": bool(state_dict.get("kill_latched", False)),
             },

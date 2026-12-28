@@ -1,7 +1,9 @@
 """AURA-X5 Board Telemetry Hub & Resident DSH Wake Bridge for hdmi_server.py.
 
 Keeps hdmi_server.py lean (under guardrail line limits) while exposing:
-  - /api/agent/overview      : unified hardware/telemetry snapshot (events, wakeups, servo/camera trace)
+  - /api/agent/overview      : unified hardware/telemetry snapshot (resident_dsh, system1_gate, blackbox traces, events, wakeups, servo/camera trace)
+  - /api/agent/traces        : read-only blackbox_traces.jsonl query for desktop console closed-loop timeline
+  - /api/telemetry/live      : unified real-time hardware, sensor, resident dsh (:3081), and optional System 1 (:18083) telemetry
   - /api/agent/events        : incremental white-box event feed
   - /api/agent/turns         : recorded event/turn log
   - /api/agent/chat          : forwards user input to board-resident dsh /wake
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 import socket
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -33,10 +36,14 @@ if __package__:
         SHARED_TASK_STORE,
         SHARED_WAKEUP_SCHEDULER,
         WakeupScheduler,
+        load_secret,
         save_secret,
     )
-    from .body_tools import DEFAULT_DSH_WAKE_URL, notify_dsh_wake, send_dsh_wake_sync
+    from .blackbox_trace import BlackboxTraceLogger
+    from .body_tools import BODY_TOOL_NAMES, DEFAULT_DSH_WAKE_URL, notify_dsh_wake, send_dsh_wake_sync
     from .discovery_beacon import PairingCodeManager
+    from .kiosk_state import read_soc_temp_c
+    from .telemetry_collector import TelemetryCollector
 else:
     from agent_telemetry import (
         AgentEventStream,
@@ -46,10 +53,14 @@ else:
         SHARED_TASK_STORE,
         SHARED_WAKEUP_SCHEDULER,
         WakeupScheduler,
+        load_secret,
         save_secret,
     )
-    from body_tools import DEFAULT_DSH_WAKE_URL, notify_dsh_wake, send_dsh_wake_sync
+    from blackbox_trace import BlackboxTraceLogger
+    from body_tools import BODY_TOOL_NAMES, DEFAULT_DSH_WAKE_URL, notify_dsh_wake, send_dsh_wake_sync
     from discovery_beacon import PairingCodeManager
+    from kiosk_state import read_soc_temp_c
+    from telemetry_collector import TelemetryCollector
 
 
 LOCAL_MEMORY_URL = os.environ.get("AURA_LOCAL_MEM_URL", "http://127.0.0.1:18082").rstrip("/")
@@ -93,6 +104,7 @@ class AgentHubService:
         event_stream: Optional[AgentEventStream] = None,
         wakeup_scheduler: Optional[WakeupScheduler] = None,
         dsh_wake_url: Optional[str] = None,
+        system1_health_url: Optional[str] = None,
     ) -> None:
         self.calendar = calendar_sync
         self.proposals = proposals
@@ -109,6 +121,12 @@ class AgentHubService:
         self.broadcast_json = broadcast_json
         self.broadcast_state = broadcast_state
         self.dsh_wake_url = dsh_wake_url or os.environ.get("AURA_DSH_WAKE_URL") or DEFAULT_DSH_WAKE_URL
+        self.telemetry = TelemetryCollector(
+            dsh_wake_url=self.dsh_wake_url,
+            system1_health_url=system1_health_url,
+        )
+        self._last_dsh_provider: str = ""
+        self._last_dsh_model: str = ""
 
         self.model_config = model_config or SHARED_MODEL_CONFIG
         self.events = event_stream or SHARED_EVENT_STREAM
@@ -223,6 +241,13 @@ class AgentHubService:
             timeout_s=60.0 if wait else 2.0,
         )
         elapsed_ms = int(round((time.perf_counter() - t0) * 1000.0))
+        if isinstance(wake, dict):
+            w_provider = str(wake.get("provider") or "").strip()
+            w_model = str(wake.get("model") or "").strip()
+            if w_provider:
+                self._last_dsh_provider = w_provider
+            if w_model:
+                self._last_dsh_model = w_model
         reply_text = self._extract_reply_from_wake(wake) if wait else ""
         turn_ok = bool(wake.get("ok")) and (not wait or bool(wake.get("turn_ok", True)))
         err_text = str(wake.get("turn_error") or wake.get("error") or "").strip()
@@ -454,18 +479,216 @@ class AgentHubService:
         except Exception as exc:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
-    def overview(self) -> Dict[str, Any]:
+    def _resolve_blackbox_log_path(self, body_tools: Any = None) -> Path:
+        logger = getattr(body_tools, "trace_logger", None)
+        if logger is not None and getattr(logger, "log_path", None) is not None:
+            return Path(logger.log_path)
+        cal_dir = getattr(self.calendar, "directory", None)
+        if cal_dir is not None:
+            return Path(cal_dir) / "blackbox_traces.jsonl"
+        return Path(os.environ.get("AURA_BLACKBOX_LOG", "/opt/aura_x5/data/blackbox_traces.jsonl"))
+
+    @staticmethod
+    def _read_raw_blackbox_extras(log_path: Path, max_lines: int = 400) -> Dict[str, Dict[str, Any]]:
+        """Read latest raw JSONL entries so optional Track-A fields (e.g. system1_signals) are preserved."""
+        if not log_path.is_file():
+            return {}
+        try:
+            lines = log_path.read_text(encoding="utf-8", errors="ignore").splitlines()[-max_lines:]
+        except OSError:
+            return {}
+        out: Dict[str, Dict[str, Any]] = {}
+        for raw in lines:
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                item = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(item, dict):
+                continue
+            tid = str(item.get("trace_id") or "").strip()
+            if tid:
+                out[tid] = item
+        return out
+
+    @staticmethod
+    def _enrich_trace(rec: Dict[str, Any], raw_disk: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        item = dict(rec)
+        ctx = item.get("context_snapshot") if isinstance(item.get("context_snapshot"), dict) else {}
+        s1 = item.get("system1_signals")
+        if not isinstance(s1, dict) and isinstance(raw_disk, dict) and isinstance(raw_disk.get("system1_signals"), dict):
+            s1 = dict(raw_disk["system1_signals"])
+        if not isinstance(s1, dict) and isinstance(ctx.get("system1_signals"), dict):
+            s1 = dict(ctx["system1_signals"])
+        if isinstance(s1, dict):
+            item["system1_signals"] = s1
+        for key in ("source", "signal_type", "trigger_source"):
+            if not item.get(key) and isinstance(raw_disk, dict) and raw_disk.get(key):
+                item[key] = raw_disk[key]
+            elif not item.get(key) and ctx.get(key):
+                item[key] = ctx[key]
+        return item
+
+    def list_blackbox_traces(self, *, body_tools: Any = None, limit: int = 40) -> List[Dict[str, Any]]:
+        cap = max(1, min(200, int(limit)))
+        log_path = self._resolve_blackbox_log_path(body_tools)
+        raw_by_id = self._read_raw_blackbox_extras(log_path, max_lines=max(400, cap * 4))
+        logger = getattr(body_tools, "trace_logger", None)
+        if logger is not None and hasattr(logger, "list_traces"):
+            base_list = logger.list_traces(limit=cap)
+        else:
+            base_list = BlackboxTraceLogger(log_path=log_path).list_traces(limit=cap)
+        enriched: List[Dict[str, Any]] = []
+        seen: set[str] = set()
+        for rec in base_list:
+            tid = str(rec.get("trace_id") or "")
+            if not tid:
+                continue
+            seen.add(tid)
+            enriched.append(self._enrich_trace(rec, raw_by_id.get(tid)))
+        # Include any externally appended trace_ids (e.g. System 1 intercepted traces written to JSONL)
+        for tid, raw in reversed(list(raw_by_id.items())):
+            if tid in seen or len(enriched) >= cap:
+                continue
+            enriched.append(
+                self._enrich_trace(
+                    {
+                        "trace_id": tid,
+                        "timestamp": str(raw.get("timestamp") or ""),
+                        "context_snapshot": dict(raw.get("context_snapshot") or {}),
+                        "brain_decision": dict(raw["brain_decision"]) if isinstance(raw.get("brain_decision"), dict) else None,
+                        "tool_calls": list(raw.get("tool_calls") or []),
+                        "user_feedback": dict(raw["user_feedback"]) if isinstance(raw.get("user_feedback"), dict) else None,
+                    },
+                    raw,
+                )
+            )
+        enriched.sort(key=lambda r: str(r.get("timestamp") or ""), reverse=True)
+        return enriched[:cap]
+
+    def get_blackbox_trace(self, trace_id: str, *, body_tools: Any = None) -> Optional[Dict[str, Any]]:
+        tid = str(trace_id or "").strip()
+        if not tid:
+            return None
+        log_path = self._resolve_blackbox_log_path(body_tools)
+        raw_by_id = self._read_raw_blackbox_extras(log_path)
+        logger = getattr(body_tools, "trace_logger", None)
+        rec = logger.get_trace(tid) if (logger is not None and hasattr(logger, "get_trace")) else BlackboxTraceLogger(log_path=log_path).get_trace(tid)
+        if rec is None:
+            raw = raw_by_id.get(tid)
+            if raw is None:
+                return None
+            rec = {
+                "trace_id": tid,
+                "timestamp": str(raw.get("timestamp") or ""),
+                "context_snapshot": dict(raw.get("context_snapshot") or {}),
+                "brain_decision": dict(raw["brain_decision"]) if isinstance(raw.get("brain_decision"), dict) else None,
+                "tool_calls": list(raw.get("tool_calls") or []),
+                "user_feedback": dict(raw["user_feedback"]) if isinstance(raw.get("user_feedback"), dict) else None,
+            }
+        return self._enrich_trace(rec, raw_by_id.get(tid))
+
+    def safety_belt_snapshot(self, body_tools: Any = None) -> Optional[Dict[str, Any]]:
+        belt = getattr(body_tools, "safety_belt", None)
+        if belt is not None and hasattr(belt, "budget_snapshot"):
+            return dict(belt.budget_snapshot())
+        return None
+
+    def resident_dsh_runtime(self, body_tools: Any = None) -> Dict[str, Any]:
+        health = self.telemetry.sample_resident_dsh()
+        provider = str(health.get("provider") or self._last_dsh_provider or load_secret("AURA_LLM_PROVIDER", "")).strip()
+        model = str(health.get("model") or self._last_dsh_model or load_secret("AURA_LLM_MODEL", "")).strip()
+        tools = list(health.get("tools") or [])
+        if not tools and body_tools is not None and hasattr(body_tools, "list_tools"):
+            tools = [str(t.get("name")) for t in body_tools.list_tools() if isinstance(t, dict) and t.get("name")]
+        if not tools:
+            tools = list(BODY_TOOL_NAMES)
+        budget = self.safety_belt_snapshot(body_tools)
+        return {
+            **health,
+            "provider": provider,
+            "model": model,
+            "tools": tools,
+            "safety_belt": budget,
+        }
+
+    def screen_runtime_snapshot(self) -> Dict[str, Any]:
+        privacy = bool(self.state_dict.get("privacy_shield"))
+        has_card = bool(self.state_dict.get("approval_id"))
+        buttons = [
+            {
+                "id": str(b.get("id") or ""),
+                "label": str(b.get("label") or ""),
+                "intent": str(b.get("intent") or ""),
+            }
+            for b in (self.state_dict.get("card_buttons") or [])
+            if isinstance(b, dict)
+        ]
+        return {
+            "mode": "action_card" if has_card else "standby",
+            "status_banner": str(self.state_dict.get("status_banner") or "STANDBY"),
+            "action_type": str(self.state_dict.get("action_type") or "standby"),
+            "proposal_id": self.state_dict.get("proposal_id"),
+            "proposal_title": "" if privacy else str(self.state_dict.get("proposal_title") or ""),
+            "proposal_summary": "隐私保护中" if privacy else str(self.state_dict.get("proposal_summary") or ""),
+            "active_trace_id": None if privacy else self.state_dict.get("active_trace_id"),
+            "card_buttons": [] if privacy else buttons,
+            "privacy_shield": privacy,
+            "kill_latched": bool(self.state_dict.get("kill_latched")),
+            "connected_pc": bool(self.state_dict.get("connected_pc")),
+            "window_title": "" if privacy else str(self.state_dict.get("window_title") or ""),
+        }
+
+    def live_telemetry_snapshot(self) -> Dict[str, Any]:
+        proactive_proposals: List[Dict[str, Any]] = []
+        if self.proposals is not None:
+            engine = getattr(self.proposals, "engine", None)
+            if engine is not None and hasattr(engine, "list_proposals"):
+                try:
+                    proactive_proposals = list(engine.list_proposals(limit=40))
+                except Exception:
+                    proactive_proposals = []
+        soc_temp = self.state_dict.get("soc_temp_c")
+        if soc_temp is None:
+            soc_temp = read_soc_temp_c()
+        return self.telemetry.snapshot(
+            state_dict=self.state_dict,
+            follow_status=self.follow_service.status(),
+            soc_temp_c=soc_temp,
+            proactive_proposals=proactive_proposals,
+        )
+
+    def overview(self, *, body_tools: Any = None) -> Dict[str, Any]:
         mem_health: Dict[str, Any] = {}
         try:
             mem_health = _http_json(f"{self._memory_url()}/health", timeout=1.5)
         except Exception as exc:
             mem_health = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        resident_dsh = self.resident_dsh_runtime(body_tools=body_tools)
+        system1_gate = self.telemetry.sample_system1_gate()
+        safety_belt = resident_dsh.get("safety_belt")
+        playground = self.events.active_workers_snapshot()
+        for st in playground.get("stations") or []:
+            if st.get("id") == "resident_dsh" and float(st.get("last_ts") or 0.0) == 0.0:
+                if resident_dsh.get("online"):
+                    st["last_summary"] = f"在线 (:{resident_dsh.get('port', 3081)}) · 等待信号唤醒"
+                else:
+                    st["last_summary"] = f"未连接 (:{resident_dsh.get('port', 3081)})"
+            elif st.get("id") == "system1_gate" and float(st.get("last_ts") or 0.0) == 0.0:
+                st["last_summary"] = str(system1_gate.get("label") or "未开启（直通中心大脑）")
         return {
             "ok": True,
             "ts": round(time.time(), 3),
             "board_ip": self._detect_lan_ip(),
             "models": self.model_config.get(),
-            "playground": self.events.active_workers_snapshot(),
+            "resident_dsh": resident_dsh,
+            "system1_gate": system1_gate,
+            "safety_belt": safety_belt,
+            "screen_state": self.screen_runtime_snapshot(),
+            "blackbox_traces": self.list_blackbox_traces(body_tools=body_tools, limit=30),
+            "playground": playground,
             "events": self.events.recent_events(limit=80),
             "turns": self.events.recent_turns(limit=30),
             "wakeups": self.wakeups.list_jobs(limit=20),
@@ -532,12 +755,19 @@ class AgentHubHTTP:
             return False
         parsed = urlparse(self.path)
         path = parsed.path
-        if not (path.startswith("/api/agent/") or path in ("/api/servo/trace", "/api/camera/trace", "/api/memory/search")):
+        if not (
+            path.startswith("/api/agent/")
+            or path in ("/api/telemetry/live", "/api/servo/trace", "/api/camera/trace", "/api/memory/search")
+        ):
             return False
         if not self._check_private_client():
             return True
 
         qs = parse_qs(parsed.query)
+        body_tools = getattr(self, "body_tools", None)
+        if path == "/api/telemetry/live":
+            self._send_json(hub.live_telemetry_snapshot())
+            return True
         if path == "/api/memory/search":
             items = hub.search_memories(
                 query=(qs.get("q") or [""])[0],
@@ -546,7 +776,26 @@ class AgentHubHTTP:
             self._send_json({"ok": True, "count": len(items), "memories": items})
             return True
         if path == "/api/agent/overview":
-            self._send_json(hub.overview())
+            self._send_json(hub.overview(body_tools=body_tools))
+            return True
+        if path == "/api/agent/traces":
+            limit = int((qs.get("limit") or ["40"])[0])
+            self._send_json({
+                "ok": True,
+                "traces": hub.list_blackbox_traces(body_tools=body_tools, limit=limit),
+                "screen_state": hub.screen_runtime_snapshot(),
+                "safety_belt": hub.safety_belt_snapshot(body_tools),
+                "resident_dsh": hub.resident_dsh_runtime(body_tools=body_tools),
+                "system1_gate": hub.telemetry.sample_system1_gate(),
+            })
+            return True
+        if path.startswith("/api/agent/traces/"):
+            tid = path[len("/api/agent/traces/"):].strip("/")
+            rec = hub.get_blackbox_trace(tid, body_tools=body_tools)
+            if rec is None:
+                self._send_json({"ok": False, "error": "trace_not_found"}, 404)
+                return True
+            self._send_json({"ok": True, "trace": rec})
             return True
         if path == "/api/agent/events":
             items = hub.events.recent_events(
@@ -653,9 +902,9 @@ class AgentHubHTTP:
                         reason=f"切换摄像头控制权策略为 {updated.get('camera_control_policy')}",
                     )
                 hub.events.emit(
-                    "orchestrator",
-                    "model_config_updated",
-                    f"模型配置已更新: 主对话={updated['primary_chat_model']}, 舵机自动编排={updated['auto_servo_choreography']}, 摄像头策略={updated.get('camera_control_policy', 'agent_only')}",
+                    "resident_dsh",
+                    "hardware_policy_updated",
+                    f"硬件策略已更新: 舵机自动编排={updated['auto_servo_choreography']}, 摄像头策略={updated.get('camera_control_policy', 'agent_only')}",
                     detail=updated,
                 )
                 self._send_json({"ok": True, "models": updated})
@@ -713,7 +962,7 @@ class AgentHubHTTP:
                     self._send_json({"ok": False, "error": f"仅允许配置当前模型池声明的密钥变量：{sorted(allowed_envs)}"}, 400)
                     return True
                 saved_to = save_secret(env_name, value)
-                hub.events.emit("orchestrator", "secret_updated", f"已更新密钥环境变量 {env_name}", detail={"env_name": env_name, "saved_to": saved_to})
+                hub.events.emit("resident_dsh", "secret_updated", f"已更新密钥环境变量 {env_name}", detail={"env_name": env_name, "saved_to": saved_to})
                 self._send_json({"ok": True, "env_name": env_name, "models": hub.model_config.get()})
                 return True
 
