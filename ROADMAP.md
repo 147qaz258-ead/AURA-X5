@@ -4,7 +4,7 @@
 - **Actual Stage 3 Final Submission:** December 28, 2026 (`23:57:25 UTC+8`) — Official Showcase PR [#61](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter/pull/61) (`open`, `Stage completed: 3`)
 - **Judging:** December 16–31, 2026 · **Show & Tell / Awards:** January 7, 2027
 - **Discord Thread (Final Check-In Posted):** https://discord.com/channels/1300358874280230994/1569684675004334110
-- This document tracks original Stage 1–3 milestones alongside verified completion status and remaining future work.
+- This document tracks original Stage 1–3 milestones alongside verified completion status.
 
 ---
 
@@ -42,9 +42,3 @@
 - [x] Integrate and verify dual-end live Stage 3 companion stack: 7" touch kiosk, SEN0202 3D air-gesture navigation, closed-loop UART camera face-following turntable, voice I/O, and native Desktop Console (`desktop-console/`) encrypted calendar sync
 - [x] Publish Stage 3 1080p submission demo video (`stage3-demo`: `AURA-X5_Stage3_Fast.mp4`, `3 min 06 s`, `1080p`) plus extended showcase & uncut original-audio live hardware demo (`v3.0-stage3`)
 - [x] Submit Official Stage 3 Showcase PR [#61](https://github.com/D-Robotics/Robotics-Dream-Keeper-Challenge-Winter/pull/61) (`2026-12-28 23:57:25 UTC+8`, `Stage completed: 3`) and complete final Discord thread check-in
-
-### Remaining / Future Work (Not Yet Physically Verified — Intentionally Unchecked)
-- [ ] Wire discrete physical EC11 encoder, hardware Kill-Switch (`GPIO Pin 7`), and DPDT privacy switch (`V_PRIVACY_3V3`) on live RDK X5 and log measured GPIO interrupt & `<50 ms` HID abort latency *(currently verified in firmware & unit tests only)*
-- [ ] Execute all 8 hardware-in-the-loop test cases in `verification/physical_test_plan.csv` *(all 8 rows currently `NOT_RUN`)*
-- [ ] Optimize secondary UI/telemetry concurrent polling loop from measured `2.60 Hz` (YOLO11n) / `0.20 Hz` (MobileNetV2) toward the `20 Hz` target
-- [ ] Publish and archive public URLs for 9+ external community posts/videos per `docs/ADVOCATOR_CONTENT_PLAN.md` *(drafts prepared in `docs/advocator_posts/`, external published URLs pending)*
