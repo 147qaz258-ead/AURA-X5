@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "firmware"))
 from agent_core import ActionProposal, SafetyGatedAgentCore
 from agent_hub import AgentHubHTTP, AgentHubService
-from body_tools import BodyAtomicTools, BodyToolsHTTP, build_body_atomic_tools, notify_dsh_wake
+from body_tools import BodyAtomicTools, BodyToolsHTTP, build_body_atomic_tools, forward_director_signal, notify_dsh_wake, should_wake_dsh_for_event
 from bpu_vision import BPUUnavailableError, RDKX5BPUService
 from calendar_sync import CalendarHTTP, CalendarSync
 from character_director import CharacterDirector, VoiceControlClient
@@ -27,7 +27,7 @@ from edge_ocr_reviewer import EdgeOCRReviewer
 from face_follow import CameraController, FaceFollowHTTP, FaceFollowService, ServoController
 from hub_actions import apply_turntable_action, create_hub_capability_registry, dispatch_voice_http, execute_hub_action
 from kiosk_state import (
-    append_history as _append_history, append_memory as _append_memory, apply_proactive_notice,
+    append_history as _append_history, append_memory as _append_memory,
     build_initial_state, decide_displayed, display_proposal, expire_kiosk_card, has_pending_proposal,
     is_local_kiosk_ws, is_private_client_ip, is_same_origin_local_request, mark_pc_seen,
     project_paired_proposal, read_soc_temp_c, refresh_connected_pc, sanitize_state_for_client,
@@ -323,7 +323,8 @@ def start_http_server(port: int = 8080, *, calendar=None):
                     if not res.get("lightweight"):
                         _sync_character_state(res.get("snapshot"))
                         _schedule_coro(broadcast_state())
-                    notify_dsh_wake("sensor_event", source="api_event", payload=ev)
+                    if should_wake_dsh_for_event(ev, res):
+                        notify_dsh_wake("sensor_event", source="api_event", payload=ev)
                 except Exception as exc:
                     return self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 400)
                 return self._send_json({"ok": True, "state": director.state})
@@ -515,18 +516,17 @@ async def telemetry_loop(calendar: CalendarSync):
         if last_cal_fp is not None and cal_fp != last_cal_fp:
             notify_dsh_wake("calendar_changed", source="telemetry_loop", payload={"count": len(cal_events)})
         last_cal_fp = cal_fp
-        await asyncio.to_thread(
-            director.observe_vision,
-            f_status,
-            calendar_events=cal_events,
-            pc_connected=bool(state_dict.get("connected_pc")),
-            has_desktop_preview=bool(state_dict.get("preview_b64")),
+        vision_sig = await asyncio.to_thread(
+            director.observe_vision, f_status, calendar_events=cal_events,
+            pc_connected=bool(state_dict.get("connected_pc")), has_desktop_preview=bool(state_dict.get("preview_b64")),
         )
-        await asyncio.to_thread(
+        forward_director_signal(vision_sig, source="vision_loop")
+        tick_sig = await asyncio.to_thread(
             director.tick,
             calendar_events=cal_events if tick_count % 5 == 1 and not state_dict["privacy_shield"] else None,
             pc_connected=bool(state_dict.get("connected_pc")),
         )
+        forward_director_signal(tick_sig, source="director_tick")
         _sync_character_state()
         await broadcast_state()
 

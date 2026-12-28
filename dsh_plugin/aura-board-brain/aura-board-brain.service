@@ -1,0 +1,20 @@
+[Unit]
+Description=AURA-X5 Board-Resident DSH Central Brain (Control Inversion Runtime)
+After=network-online.target aura-hdmi.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/aura_x5/dsh_plugin/aura-board-brain
+EnvironmentFile=-/etc/aura.env
+Environment=AURA_BODY_API_URL=http://127.0.0.1:18080
+Environment=AURA_DSH_WAKE_PORT=3081
+Environment=AURA_DSH_SESSION_ID=aura-board-brain-main
+ExecStart=/usr/bin/env node /opt/aura_x5/dsh_plugin/aura-board-brain/prod_runner.mjs
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

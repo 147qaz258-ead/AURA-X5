@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import sys
 import threading
 import time
 from typing import Any, Callable, Optional
@@ -24,7 +25,7 @@ import urllib.request
 
 if __package__:
     from .agent_core import ActionProposal
-    from .blackbox_trace import BlackboxTraceLogger, new_trace_id
+    from .blackbox_trace import BlackboxTraceLogger, _local_tz, new_trace_id
     from .body_safety_belt import (
         ALLOWED_CARD_ACTION_TYPES,
         ALLOWED_EXPRESSIONS,
@@ -45,7 +46,7 @@ if __package__:
     from .kiosk_state import append_memory, display_proposal, reset_kiosk_to_standby
 else:
     from agent_core import ActionProposal
-    from blackbox_trace import BlackboxTraceLogger, new_trace_id
+    from blackbox_trace import BlackboxTraceLogger, _local_tz, new_trace_id
     from body_safety_belt import (
         ALLOWED_CARD_ACTION_TYPES,
         ALLOWED_EXPRESSIONS,
@@ -193,6 +194,34 @@ class BodyAtomicTools:
         if self._on_screen_changed is not None:
             self._on_screen_changed()
 
+    def _summarize_recent_interactions(self, limit: int = 8) -> list[dict[str, Any]]:
+        """Extract compact recent brain decisions and user feedback so the brain remembers dismiss/snooze."""
+        summary: list[dict[str, Any]] = []
+        for trace in self.trace_logger.list_traces(limit=limit):
+            decision = trace.get("brain_decision")
+            feedback = trace.get("user_feedback")
+            if not isinstance(decision, dict) and not isinstance(feedback, dict):
+                continue
+            item: dict[str, Any] = {
+                "trace_id": trace.get("trace_id"),
+                "timestamp": trace.get("timestamp"),
+            }
+            if isinstance(decision, dict):
+                item["decision_kind"] = decision.get("kind")
+                if decision.get("title"):
+                    item["title"] = decision.get("title")
+                if decision.get("reason"):
+                    item["reason"] = decision.get("reason")
+            if isinstance(feedback, dict):
+                item["user_feedback"] = {
+                    "feedback": feedback.get("feedback"),
+                    "actor": feedback.get("actor"),
+                    "button_id": feedback.get("button_id"),
+                    "timestamp": feedback.get("timestamp"),
+                }
+            summary.append(item)
+        return summary
+
     def _build_default_context(self, query: str, limit: int, include_memories: bool) -> dict[str, Any]:
         privacy = bool(self.state_dict.get("privacy_shield"))
         kill_latched = bool(getattr(self.core, "kill_latched", False)) or bool(self.state_dict.get("kill_latched"))
@@ -218,6 +247,7 @@ class BodyAtomicTools:
         calendar.setdefault("today_events", [])
 
         memories = list(raw_ctx.get("memories") or []) if include_memories else []
+        recent_interactions = [] if privacy else self._summarize_recent_interactions(limit=8)
 
         if privacy:
             desktop["window_title"] = ""
@@ -236,6 +266,7 @@ class BodyAtomicTools:
             "desktop": desktop,
             "calendar": calendar,
             "memories": memories[:limit] if include_memories else [],
+            "recent_interactions": recent_interactions,
             "screen": {
                 "mode": "action_card" if self.state_dict.get("approval_id") else "standby",
                 "active_proposal_id": self.state_dict.get("proposal_id"),
@@ -714,15 +745,22 @@ def build_body_atomic_tools(
     )
     tracer = BlackboxTraceLogger(log_path=resolved_trace)
 
+    def _prune_memory_item(raw: Any) -> dict[str, Any]:
+        if not isinstance(raw, dict):
+            return {}
+        kept = ("id", "source_type", "title", "anchored_memory", "summary", "created_at")
+        return {k: raw[k] for k in kept if k in raw and raw[k] not in (None, "")}
+
     def _read_context(query: str, limit: int, include_memories: bool) -> dict[str, Any]:
         priv = bool(state_dict.get("privacy_shield"))
         try:
             cal = calendar.status(private=priv)
         except TypeError:
             cal = dict(calendar.status())
-        today_iso = datetime.date.today().isoformat()
+        today_iso = datetime.datetime.now(_local_tz()).date().isoformat()
         today_events = [e for e in (cal.get("events") or []) if e.get("date") == today_iso][:8]
-        memories = agent_hub.search_memories(query=query, limit=limit) if (include_memories and not priv) else []
+        raw_memories = agent_hub.search_memories(query=query, limit=limit) if (include_memories and not priv) else []
+        memories = [_prune_memory_item(m) for m in raw_memories if isinstance(m, dict)]
         return {
             "calendar": {
                 "online": bool(cal.get("online")),
@@ -825,6 +863,45 @@ def send_dsh_wake_sync(
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
+NOISY_WAKE_EVENT_TOPICS = frozenset({"voice.energy", "gesture.position"})
+
+
+def should_wake_dsh_for_event(
+    event: Optional[dict[str, Any]],
+    director_result: Optional[dict[str, Any]] = None,
+) -> bool:
+    """Filter high-frequency telemetry streams (e.g. 7Hz voice.energy, gesture.position) from waking dsh."""
+    if isinstance(director_result, dict) and director_result.get("lightweight"):
+        return False
+    if not isinstance(event, dict):
+        return False
+    topic = str(event.get("topic") or "").strip().lower()
+    if topic in NOISY_WAKE_EVENT_TOPICS:
+        return False
+    if topic == "input.gesture" and str(event.get("kind") or "").strip().lower() == "position":
+        return False
+    return True
+
+
+def _report_dsh_wake_failure(signal_type: str, source: str, res: dict[str, Any]) -> None:
+    err = str(res.get("error") or "unknown_wake_error")
+    print(f"[aura-dsh-wake] failed signal={signal_type} source={source}: {err}", file=sys.stderr, flush=True)
+    try:
+        if __package__:
+            from .agent_telemetry import SHARED_EVENT_STREAM
+        else:
+            from agent_telemetry import SHARED_EVENT_STREAM
+        SHARED_EVENT_STREAM.emit(
+            "resident_dsh",
+            "wake_error",
+            f"唤醒板端常驻 dsh 失败 [{signal_type}]: {err[:140]}",
+            status="error",
+            detail={"signal_type": signal_type, "source": source, "error": err},
+        )
+    except Exception:
+        pass
+
+
 def notify_dsh_wake(
     signal_type: str,
     *,
@@ -833,22 +910,41 @@ def notify_dsh_wake(
     trace_id: Optional[str] = None,
     wake_url: Optional[str] = None,
     timeout_s: float = 1.5,
-) -> None:
-    """Non-blocking fire-and-forget wake signal so an offline dsh never stalls kiosk rendering."""
-    threading.Thread(
-        target=send_dsh_wake_sync,
-        args=(signal_type,),
-        kwargs={
-            "source": source,
-            "payload": payload,
-            "trace_id": trace_id,
-            "wait": False,
-            "wake_url": wake_url,
-            "timeout_s": timeout_s,
-        },
-        name="aura-dsh-wake",
-        daemon=True,
-    ).start()
+) -> threading.Thread:
+    """Non-blocking wake signal with loud stderr + SHARED_EVENT_STREAM error reporting on failure."""
+    def _runner() -> None:
+        res = send_dsh_wake_sync(
+            signal_type,
+            source=source,
+            payload=payload,
+            trace_id=trace_id,
+            wait=False,
+            wake_url=wake_url,
+            timeout_s=timeout_s,
+        )
+        if not isinstance(res, dict) or not res.get("ok"):
+            _report_dsh_wake_failure(signal_type, source, res if isinstance(res, dict) else {"error": str(res)})
+
+    thread = threading.Thread(target=_runner, name="aura-dsh-wake", daemon=True)
+    thread.start()
+    return thread
+
+
+def forward_director_signal(
+    signal: Optional[dict[str, Any]],
+    *,
+    source: str,
+    wake_url: Optional[str] = None,
+) -> bool:
+    """Forward objective sensor signals emitted by CharacterDirector.observe_vision / tick to resident dsh."""
+    if not isinstance(signal, dict) or signal.get("type") != "sensor_signal":
+        return False
+    sig_name = str(signal.get("signal") or "").strip()
+    if not sig_name:
+        return False
+    facts = signal.get("facts") if isinstance(signal.get("facts"), dict) else {}
+    notify_dsh_wake(sig_name, source=source, payload=facts, wake_url=wake_url)
+    return True
 
 
 def probe_resident_dsh_health(wake_url: Optional[str] = None, timeout_s: float = 0.4) -> bool:

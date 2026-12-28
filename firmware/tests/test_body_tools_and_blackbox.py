@@ -17,7 +17,14 @@ if str(ROOT) not in sys.path:
 from firmware.agent_core import SafetyGatedAgentCore
 from firmware.blackbox_trace import BlackboxTraceLogger
 from firmware.body_safety_belt import ALLOWED_CARD_ACTION_TYPES, PhysicalSafetyBelt, SchemaValidationError
-from firmware.body_tools import BODY_TOOL_NAMES, BODY_TOOL_SCHEMAS, BodyAtomicTools
+from firmware.body_tools import (
+    BODY_TOOL_NAMES,
+    BODY_TOOL_SCHEMAS,
+    BodyAtomicTools,
+    forward_director_signal,
+    notify_dsh_wake,
+    should_wake_dsh_for_event,
+)
 from firmware.kiosk_state import build_initial_state, decide_displayed, expire_kiosk_card, sanitize_state_for_client
 
 
@@ -496,6 +503,117 @@ class BodyToolsAndBlackboxTests(unittest.TestCase):
                 self.assertEqual(tr["brain_decision"]["kind"], "ACTION_CARD")
                 self.assertEqual(tr["user_feedback"]["feedback"], "accept")
                 self.assertEqual(tr["user_feedback"]["proposal_id"], res_card["proposal_id"])
+
+    def test_recent_interactions_feedback_loop_visible_in_next_read_body_context(self) -> None:
+        # 1) Pop ACTION_CARD -> user clicks dismiss on 7-inch screen
+        ctx1 = self.tools.invoke("read_body_context", {"include_memories": False})
+        tid1 = ctx1["trace_id"]
+        card1 = self.tools.invoke(
+            "screen_surface",
+            {
+                "mode": "ACTION_CARD",
+                "trace_id": tid1,
+                "title": "写代码休息提醒",
+                "reason": "你已经连续专注 90 分钟，要不要喝口水？",
+                "buttons": _make_buttons(),
+            },
+        )
+        self.assertTrue(card1["ok"])
+        aid1 = self.state["approval_id"]
+        dec1 = decide_displayed(
+            self.core,
+            self.state,
+            "reject",
+            aid1,
+            approved_by="touch_7inch",
+            on_feedback=self.tools.record_kiosk_feedback,
+            button_id="btn_skip",
+        )
+        self.assertIsNotNone(dec1)
+
+        # 2) Next read_body_context immediately exposes the dismiss feedback
+        ctx2 = self.tools.invoke("read_body_context", {"include_memories": False})
+        interactions = ctx2["context"]["recent_interactions"]
+        hit1 = next((item for item in interactions if item.get("trace_id") == tid1), None)
+        self.assertIsNotNone(hit1, f"dismiss feedback missing from recent_interactions: {interactions}")
+        self.assertEqual(hit1["decision_kind"], "ACTION_CARD")
+        self.assertEqual(hit1["title"], "写代码休息提醒")
+        self.assertEqual(hit1["user_feedback"]["feedback"], "dismiss")
+        self.assertEqual(hit1["user_feedback"]["button_id"], "btn_skip")
+        self.assertEqual(hit1["user_feedback"]["actor"], "touch_7inch")
+
+        # 3) Advance cooldown -> pop second card -> user clicks snooze -> both feedbacks visible
+        self.clock.advance(65.0)
+        tid2 = ctx2["trace_id"]
+        card2 = self.tools.invoke(
+            "screen_surface",
+            {
+                "mode": "ACTION_CARD",
+                "trace_id": tid2,
+                "title": "联调会议提醒",
+                "reason": "10 分钟后开始项目联调。",
+                "buttons": _make_buttons(),
+            },
+        )
+        self.assertTrue(card2["ok"])
+        dec2 = decide_displayed(
+            self.core,
+            self.state,
+            "snooze",
+            self.state["approval_id"],
+            approved_by="touch_7inch",
+            on_feedback=self.tools.record_kiosk_feedback,
+            button_id="btn_later",
+        )
+        self.assertIsNotNone(dec2)
+
+        ctx3 = self.tools.invoke("read_body_context", {"include_memories": False})
+        by_tid = {item["trace_id"]: item for item in ctx3["context"]["recent_interactions"]}
+        self.assertEqual(by_tid[tid2]["user_feedback"]["feedback"], "snooze")
+        self.assertEqual(by_tid[tid2]["user_feedback"]["button_id"], "btn_later")
+        self.assertEqual(by_tid[tid1]["user_feedback"]["feedback"], "dismiss")
+
+        # 4) Privacy shield hides recent_interactions
+        self.state["privacy_shield"] = True
+        ctx_priv = self.tools.invoke("read_body_context", {"include_memories": False})
+        self.assertEqual(ctx_priv["context"]["recent_interactions"], [])
+
+    def test_wake_noise_filtering_and_loud_failure_reporting(self) -> None:
+        from firmware.agent_telemetry import SHARED_EVENT_STREAM
+
+        # High-frequency telemetry streams must NOT wake dsh
+        self.assertFalse(should_wake_dsh_for_event({"topic": "voice.energy", "rms": 0.2}))
+        self.assertFalse(should_wake_dsh_for_event({"topic": "gesture.position", "x": 12}))
+        self.assertFalse(should_wake_dsh_for_event({"topic": "input.gesture", "kind": "position"}))
+        self.assertFalse(should_wake_dsh_for_event({"topic": "input.touch"}, {"lightweight": True}))
+        self.assertTrue(should_wake_dsh_for_event({"topic": "input.gesture", "kind": "flick_right"}, {"lightweight": False}))
+
+        # forward_director_signal ignores None / non-sensor dicts and forwards sensor_signal
+        self.assertFalse(forward_director_signal(None, source="vision_loop"))
+        self.assertFalse(forward_director_signal({"type": "other"}, source="vision_loop"))
+        with patch("firmware.body_tools.notify_dsh_wake") as mock_wake:
+            ok = forward_director_signal(
+                {"type": "sensor_signal", "signal": "user_arrived", "facts": {"was_absent_s": 35.0}},
+                source="vision_loop",
+            )
+            self.assertTrue(ok)
+            mock_wake.assert_called_once()
+            self.assertEqual(mock_wake.call_args.args[0], "user_arrived")
+            self.assertEqual(mock_wake.call_args.kwargs["source"], "vision_loop")
+
+        # Unreachable dsh wake must report an explicit error event on SHARED_EVENT_STREAM (never silent)
+        seq_before = SHARED_EVENT_STREAM.latest_seq()
+        worker = notify_dsh_wake(
+            "test_unreachable_signal",
+            source="unit_test",
+            wake_url="http://127.0.0.1:1/wake",
+            timeout_s=0.25,
+        )
+        worker.join(timeout=3.0)
+        new_events = SHARED_EVENT_STREAM.recent_events(since_seq=seq_before, agent="resident_dsh", kind="wake_error")
+        self.assertTrue(new_events, "Expected explicit wake_error event on SHARED_EVENT_STREAM when dsh is offline")
+        self.assertEqual(new_events[-1]["status"], "error")
+        self.assertEqual(new_events[-1]["detail"]["signal_type"], "test_unreachable_signal")
 
 
 if __name__ == "__main__":
